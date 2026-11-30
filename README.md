@@ -1,6 +1,6 @@
 # Ferrum Paint
 
-Ferrum Paint is a layered raster image editor for **Windows** and **Ubuntu 26.04**, written in Rust with [egui](https://github.com/emilk/egui) (UI) and [tiny-skia](https://github.com/RazrFalcon/tiny-skia) (rendering). Its workflow, layout, tools and keyboard shortcuts follow the conventions of Paint.NET. The same code paths run on both platforms, so it behaves the same on each.
+Ferrum Paint is a layered raster image editor for **Windows**, **Ubuntu 26.04** and **macOS** (universal .dmg, unsigned), written in Rust with [egui](https://github.com/emilk/egui) (UI) and [tiny-skia](https://github.com/RazrFalcon/tiny-skia) (rendering). Its workflow, layout, tools and keyboard shortcuts follow the conventions of Paint.NET. The same code paths run on both platforms, so it behaves the same on each.
 
 ![Ferrum Paint icon](docs/icon-256.png)
 
@@ -95,7 +95,7 @@ The full list is under **Help → Keyboard Shortcuts** (F1) in the app.
 
 ## Building
 
-**Just want to install it?** Grab the Windows `Setup.exe` or the Ubuntu `.deb` from [Releases](https://github.com/tlorne96/FerrumPaintDotNet/releases). [INSTALL.md](INSTALL.md) has the details. This section is for building from source.
+**Just want to install it?** Grab the Windows `Setup.exe`, the Ubuntu `.deb` or the macOS `.dmg` from [Releases](https://github.com/tlorne96/FerrumPaintDotNet/releases). [INSTALL.md](INSTALL.md) has the details. This section is for building from source.
 
 You need a recent stable Rust toolchain (installed through [rustup](https://rustup.rs)).
 
