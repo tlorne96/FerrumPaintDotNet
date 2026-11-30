@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: [mac-ci]
   workflow_dispatch:
 
 permissions:
@@ -47,8 +48,21 @@ jobs:
           name: ubuntu-deb
           path: target/debian/*.deb
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --release
+      - name: Build universal app and dmg
+        run: bash packaging/macos/build-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/*.dmg
   release:
-    needs: [windows, ubuntu]
+    needs: [windows, ubuntu, macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
@@ -60,7 +74,9 @@ jobs:
           files: |
             artifacts/windows-installer/*.exe
             artifacts/ubuntu-deb/*.deb
+            artifacts/macos-dmg/*.dmg
           body: |
             **Windows:** download `FerrumPaint-*-Setup.exe` and run it. It's unsigned, so SmartScreen may warn: click More info, then Run anyway.
             **Ubuntu:** download the `.deb`, then `sudo apt install ./ferrum-paint_*_amd64.deb`.
+            **macOS:** download the .dmg, drag Ferrum Paint to Applications, then right-click it and choose Open the first time (it's unsigned).
             See [INSTALL.md](https://github.com/tlorne96/FerrumPaintDotNet/blob/main/INSTALL.md) for details.

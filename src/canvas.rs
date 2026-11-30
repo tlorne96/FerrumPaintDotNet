@@ -1416,7 +1416,14 @@ impl App {
                 .collect();
             (
                 i.pointer.hover_pos(),
-                i.modifiers,
+                {
+                    // on macOS Cmd plays the role Ctrl has elsewhere (Ctrl+click is a right-click there)
+                    let mut m = i.modifiers;
+                    if cfg!(target_os = "macos") {
+                        m.ctrl = m.ctrl || m.command;
+                    }
+                    m
+                },
                 moves,
                 [
                     i.pointer.button_pressed(PointerButton::Primary),
