@@ -8,6 +8,13 @@
 
 You get a Start Menu entry, "Open with → Ferrum Paint" for images and `.pdn` files, and a normal uninstaller under **Settings → Apps → Installed apps**. Installing a newer version over the top upgrades it.
 
+## macOS 11 or newer (Apple Silicon and Intel)
+
+1. Download `FerrumPaint-<version>-macOS.dmg` from the Releases page and open it.
+2. Drag **Ferrum Paint** onto the **Applications** shortcut.
+3. The app isn't notarised by Apple, so the first launch is blocked. Right-click (or Ctrl+click) **Ferrum Paint** in Applications, choose **Open**, then **Open** again. On macOS 15 and later, if there is no Open button, go to **System Settings -> Privacy & Security**, scroll down and click **Open Anyway** next to Ferrum Paint.
+4. Shortcuts use **Cmd** where Windows and Ubuntu use Ctrl (Cmd+S, Cmd+Z, and Cmd+click for tool modifiers such as the clone source).
+
 ## Ubuntu 26.04 (and other recent Ubuntu/Debian, 64-bit)
 
 1. Download `ferrum-paint_<version>-1_amd64.deb` from the [Releases page](https://github.com/tlorne96/FerrumPaintDotNet/releases).

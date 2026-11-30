@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [mac-ci]
   workflow_dispatch:
 
 permissions:
