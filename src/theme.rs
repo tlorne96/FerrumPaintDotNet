@@ -276,10 +276,22 @@ pub fn save_pref(key: &str, value: &str) {
 /// palette. The window can be dragged by its header. Returns false when the user closes it.
 pub fn tool_window(ctx: &egui::Context, id: egui::Id, title: &str, cfg: impl FnOnce(egui::Window) -> egui::Window, add: impl FnOnce(&mut Ui)) -> bool {
     let p = pal(ctx.style().visuals.dark_mode);
-    let frame = egui::Frame::window(&ctx.style()).inner_margin(Margin { left: 7, right: 7, top: 0, bottom: 7 });
+    // Like a floating palette: go see-through while it covers the image and the mouse isn't over
+    // it (or while painting underneath it), so the picture stays visible.
+    let rect_id = id.with("last_rect");
+    let last: Option<Rect> = ctx.data(|d| d.get_temp(rect_id));
+    let img: Option<Rect> = ctx.data(|d| d.get_temp(egui::Id::new("canvas_image_rect")));
+    let painting: bool = ctx.data(|d| d.get_temp(egui::Id::new("canvas_painting"))).unwrap_or(false);
+    let pointer = ctx.input(|i| i.pointer.hover_pos());
+    let over = matches!((last, pointer), (Some(r), Some(h)) if r.expand(6.0).contains(h));
+    let covers = matches!((last, img), (Some(r), Some(i)) if r.intersects(i));
+    let fade = covers && (!over || painting);
+    let op = ctx.animate_value_with_time(id.with("fade"), if fade { FADED_OPACITY } else { 1.0 }, 0.15);
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(Margin { left: 7, right: 7, top: 0, bottom: 7 }).multiply_with_opacity(op);
     let mut keep = true;
     let win = egui::Window::new(title).id(id).title_bar(false).collapsible(false).frame(frame);
-    cfg(win).show(ctx, |ui| {
+    let shown = cfg(win).show(ctx, |ui| {
+        ui.multiply_opacity(op);
         let bg = ui.painter().add(egui::Shape::Noop);
         let hr = ui
             .horizontal(|ui| {
@@ -307,5 +319,11 @@ pub fn tool_window(ctx: &egui::Context, id: egui::Id, title: &str, cfg: impl FnO
             keep = false;
         }
     });
+    if let Some(s) = shown {
+        ctx.data_mut(|d| d.insert_temp(rect_id, s.response.rect));
+    }
     keep
 }
+
+/// Opacity of a tool window while it overlaps the image and the mouse is elsewhere.
+pub const FADED_OPACITY: f32 = 0.6;

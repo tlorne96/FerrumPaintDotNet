@@ -641,6 +641,8 @@ impl App {
     /// Start a floating paste of `img` at image position (ox, oy).
     pub fn begin_paste(&mut self, img: Pixmap, ox: i32, oy: i32, name: &'static str) {
         self.commit_pending();
+        // switch tools first: changing tool commits any pending edit, which would drop the paste
+        self.set_tool(Tool::MovePixels);
         let Some(doc) = self.docs.get_mut(self.cur) else { return };
         let (w, h) = (doc.width, doc.height);
         let before = doc.snapshot_full();
@@ -669,7 +671,6 @@ impl App {
             drag: None,
             changed: true,
         });
-        self.set_tool(Tool::MovePixels);
         self.pending_dirty = true;
     }
 
@@ -853,6 +854,19 @@ impl App {
                     paint::recolor_stamp(&mut doc.layers[li].pixmap, clip.as_ref(), p, bw / 2.0, other, color, tolv);
                     doc.composite_dirty = true;
                 }
+                if matches!(tool, Tool::Pencil | Tool::Paintbrush | Tool::Eraser) {
+                    let btn = if right { PointerButton::Secondary } else { PointerButton::Primary };
+                    self.pen = Some((doc.uid, p, btn));
+                }
+                if let Some(m) = &clip {
+                    // strokes are clipped to the selection; say so when starting outside it
+                    let (x, y) = (p.x.floor() as i64, p.y.floor() as i64);
+                    let (mw, mh) = (m.width() as i64, m.height() as i64);
+                    let inside = x >= 0 && y >= 0 && x < mw && y < mh && m.data()[(y * mw + x) as usize] >= 128;
+                    if !inside {
+                        self.status_msg = "Painting only affects the selected area. Press Ctrl+D to deselect.".into();
+                    }
+                }
                 self.pending = Pending::Stroke(StrokeEdit { tool, base, layer: li, points: vec![p], color, other, offset });
             }
             Tool::ColorPicker => {
@@ -1006,6 +1020,9 @@ impl App {
                     _ => {}
                 }
                 s.points.push(p);
+                if let Some(pen) = &mut self.pen {
+                    pen.1 = p;
+                }
             }
             Pending::MovePixels(me) => {
                 if let Some(d) = me.drag {
@@ -1229,6 +1246,31 @@ impl App {
     }
 
     /// Arrow-key nudging of editable objects. Returns true if consumed.
+    /// Arrow keys with the Pencil, Paintbrush or Eraser draw a straight segment from the last
+    /// pen position (held mouse button or not). Keyboard segments after a click are grouped into
+    /// one stroke, which is committed by the next click, tool change or command.
+    pub fn pen_arrow(&mut self, d: Vec2) -> bool {
+        if !matches!(self.tool, Tool::Pencil | Tool::Paintbrush | Tool::Eraser) {
+            return false;
+        }
+        let Some(doc) = self.docs.get(self.cur) else { return false };
+        let Some((uid, pos, btn)) = self.pen else { return false };
+        if uid != doc.uid {
+            return false;
+        }
+        let (w, h) = (doc.width as f32, doc.height as f32);
+        let np = pos2((pos.x + d.x).clamp(0.0, w - 0.01), (pos.y + d.y).clamp(0.0, h - 0.01));
+        if (np - pos).length() < 0.5 {
+            return true;
+        }
+        let open = matches!(&self.pending, Pending::Stroke(s) if s.tool == self.tool);
+        if !open {
+            self.tool_press(btn, pos, Modifiers::NONE);
+        }
+        self.tool_drag(np, Modifiers::NONE);
+        self.pen = Some((uid, np, btn));
+        true
+    }
     pub fn nudge(&mut self, d: Vec2) -> bool {
         self.pending_dirty = true;
         match &mut self.pending {
@@ -1392,6 +1434,16 @@ impl App {
         }
         if self.dialog.is_none() {
             self.handle_canvas_input(ui, &resp, rect);
+        }
+        {
+            // tool windows fade out while they overlap the image (see theme::tool_window)
+            let doc = &self.docs[self.cur];
+            let img = Rect::from_two_pos(self.to_screen(rect, pos2(0.0, 0.0)), self.to_screen(rect, pos2(doc.width as f32, doc.height as f32))).intersect(rect);
+            let painting = self.drag.is_some();
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new("canvas_image_rect"), img);
+                d.insert_temp(egui::Id::new("canvas_painting"), painting);
+            });
         }
         let sig = self.settings_sig();
         if sig != self.last_sig {
@@ -1719,6 +1771,22 @@ impl App {
                 let r = (self.ts.brush_width / 2.0 * zoom).max(1.5);
                 painter.circle_stroke(h, r, Stroke::new(1.0f32, Color32::BLACK));
                 painter.circle_stroke(h, r + 1.0, Stroke::new(1.0f32, Color32::WHITE));
+            }
+        }
+        // pen position marker (where the arrow keys continue the line from)
+        if matches!(self.tool, Tool::Pencil | Tool::Paintbrush | Tool::Eraser) && self.drag.is_none() {
+            if let (Some((uid, p, _)), Some(doc)) = (self.pen, self.docs.get(self.cur)) {
+                if uid == doc.uid {
+                    let c = if self.tool == Tool::Pencil { self.to_screen(rect, pos2(p.x.floor() + 0.5, p.y.floor() + 0.5)) } else { self.to_screen(rect, p) };
+                    let r = if self.tool == Tool::Pencil { (zoom * 0.5).max(1.5) + 1.5 } else { 3.5 };
+                    for (k, col) in [(2.0f32, Color32::BLACK), (1.0f32, Color32::WHITE)] {
+                        let st = Stroke::new(k, col);
+                        painter.line_segment([c - vec2(r + 4.0, 0.0), c - vec2(r, 0.0)], st);
+                        painter.line_segment([c + vec2(r, 0.0), c + vec2(r + 4.0, 0.0)], st);
+                        painter.line_segment([c - vec2(0.0, r + 4.0), c - vec2(0.0, r)], st);
+                        painter.line_segment([c + vec2(0.0, r), c + vec2(0.0, r + 4.0)], st);
+                    }
+                }
             }
         }
     }

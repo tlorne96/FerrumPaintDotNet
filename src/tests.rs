@@ -870,3 +870,147 @@ mod smart_clone_timing {
         }
     }
 }
+
+#[test]
+fn draw_across_colours() {
+    for tool in [Tool::Pencil, Tool::Paintbrush] {
+        let mut a = app(100, 40);
+        {
+            let d = &mut a.docs[a.cur];
+            let pm = &mut d.layers[d.active].pixmap;
+            for y in 0..40u32 {
+                for x in 0..100u32 {
+                    let c: [u8; 4] = if x < 33 { [255, 0, 0, 255] } else if x < 66 { [0, 255, 0, 255] } else { [0, 0, 255, 255] };
+                    let i = ((y * 100 + x) * 4) as usize;
+                    pm.data_mut()[i..i + 4].copy_from_slice(&c);
+                }
+            }
+        }
+        a.tool = tool;
+        a.primary = Col::rgba(0, 0, 0, 255);
+        a.ts.brush_width = 4.0;
+        drag(&mut a, pos2(5.5, 20.5), pos2(95.5, 20.5), Modifiers::NONE);
+        for x in [10u32, 50, 90] {
+            assert_eq!(px(&a, x, 20), [0, 0, 0, 255], "{:?} at x={x}", tool);
+        }
+    }
+}
+#[test]
+fn pencil_arrow_keys_extend_line() {
+    let mut a = app(40, 40);
+    a.tool = Tool::Pencil;
+    a.primary = Col::rgba(0, 0, 0, 255);
+    let m = Modifiers::NONE;
+    a.tool_press(PointerButton::Primary, pos2(10.5, 10.5), m);
+    a.tool_release(pos2(10.5, 10.5), m);
+    let hist = a.docs[a.cur].undo.len();
+    for _ in 0..5 {
+        assert!(a.pen_arrow(egui::vec2(1.0, 0.0)));
+    }
+    for _ in 0..3 {
+        assert!(a.pen_arrow(egui::vec2(0.0, 1.0)));
+    }
+    // held mouse button: arrows still extend from the pen point
+    a.commit_pending();
+    assert_eq!(a.docs[a.cur].undo.len(), hist + 1, "keyboard segments are one history step");
+    for x in 10..=15 {
+        assert_eq!(px(&a, x, 10)[0], 0, "x={x}");
+    }
+    for y in 10..=13 {
+        assert_eq!(px(&a, 15, y)[0], 0, "y={y}");
+    }
+    assert_ne!(px(&a, 16, 10)[0], 0);
+    // other tools don't use the pen
+    a.tool = Tool::RectSelect;
+    assert!(!a.pen_arrow(egui::vec2(1.0, 0.0)));
+}
+
+#[test]
+fn paste_then_rotate() {
+    let mut a = app(100, 100);
+    a.tool = Tool::Paintbrush;
+    let mut img = tiny_skia::Pixmap::new(40, 10).unwrap();
+    img.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+    a.begin_paste(img, 30, 45, "Paste");
+    assert!(matches!(a.pending, Pending::MovePixels(_)), "paste is still floating after the tool switch");
+    assert_eq!(a.tool, Tool::MovePixels);
+    // right-drag around the pivot (50,50) by 90 degrees
+    a.tool_press(PointerButton::Secondary, pos2(80.0, 50.0), Modifiers::NONE);
+    a.tool_drag(pos2(50.0, 80.0), Modifiers::NONE);
+    a.tool_release(pos2(50.0, 80.0), Modifiers::NONE);
+    a.commit_pending();
+    assert_eq!(px(&a, 50, 35)[0], 255, "rotated paste is vertical");
+    assert_ne!(px(&a, 35, 50)[1], 0, "old horizontal spot is empty");
+}
+
+#[test]
+fn paste_centres_at_canvas_cursor() {
+    let mut a = app(1000, 800);
+    a.docs[a.cur].view.center = egui::vec2(500.0, 400.0);
+    a.docs[a.cur].view.zoom = 1.0;
+    let cursor = a.to_screen(a.canvas_rect, pos2(700.0, 550.0));
+    assert_eq!(a.paste_origin(100, 60, Some(cursor)), (650, 520));
+}
+
+#[test]
+fn paste_cursor_respects_zoom_and_pan() {
+    let mut a = app(1000, 800);
+    for zoom in [0.5, 1.0, 4.0, 32.0] {
+        a.docs[a.cur].view.center = egui::vec2(700.0, 550.0);
+        a.docs[a.cur].view.zoom = zoom;
+        // Five image pixels to the right, three down, regardless of screen scale.
+        let cursor = a.to_screen(a.canvas_rect, pos2(705.0, 553.0));
+        assert_eq!(a.paste_origin(80, 40, Some(cursor)), (665, 533), "zoom={zoom}");
+    }
+}
+
+#[test]
+fn paste_cursor_clamps_to_document_edges() {
+    let mut a = app(1000, 800);
+    a.docs[a.cur].view.center = egui::vec2(500.0, 400.0);
+    a.docs[a.cur].view.zoom = 0.5;
+    for (point, expected) in [(pos2(1.0, 1.0), (0, 0)), (pos2(999.0, 799.0), (900, 740))] {
+        let cursor = a.to_screen(a.canvas_rect, point);
+        assert_eq!(a.paste_origin(100, 60, Some(cursor)), expected);
+    }
+    // Full-canvas and oversized clips never produce negative origins or panic.
+    let cursor = a.to_screen(a.canvas_rect, pos2(700.0, 550.0));
+    assert_eq!(a.paste_origin(1000, 800, Some(cursor)), (0, 0));
+    assert_eq!(a.paste_origin(1200, 60, Some(cursor)), (0, 520));
+}
+
+#[test]
+fn paste_without_canvas_cursor_uses_visible_image_centre() {
+    let mut a = app(1000, 800);
+    a.docs[a.cur].view.center = egui::vec2(500.0, 400.0);
+    a.docs[a.cur].view.zoom = 1.0;
+    assert_eq!(a.paste_origin(100, 60, None), (450, 370));
+    assert_eq!(a.paste_origin(100, 60, Some(pos2(-100.0, -100.0))), (450, 370));
+    assert_eq!(a.paste_origin(100, 60, Some(pos2(f32::NAN, 20.0))), (450, 370));
+    // Panned to the edge: use the centre of the actual visible image, not empty workspace.
+    a.docs[a.cur].view.center = egui::vec2(100.0, 100.0);
+    assert_eq!(a.paste_origin(100, 60, None), (200, 170));
+}
+
+#[test]
+fn cursor_placed_paste_remains_movable_and_rotatable() {
+    let mut a = app(200, 160);
+    a.docs[a.cur].view.center = egui::vec2(100.0, 80.0);
+    a.docs[a.cur].view.zoom = 2.0;
+    let cursor = a.to_screen(a.canvas_rect, pos2(140.0, 100.0));
+    let (ox, oy) = a.paste_origin(40, 10, Some(cursor));
+    let mut img = tiny_skia::Pixmap::new(40, 10).unwrap();
+    img.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+    a.begin_paste(img, ox, oy, "Paste");
+    if let Pending::MovePixels(m) = &a.pending {
+        assert_eq!(m.pivot, pos2(140.0, 100.0));
+    } else {
+        panic!("paste must remain floating");
+    }
+    a.tool_press(PointerButton::Secondary, pos2(170.0, 100.0), Modifiers::NONE);
+    a.tool_drag(pos2(140.0, 130.0), Modifiers::NONE);
+    a.tool_release(pos2(140.0, 130.0), Modifiers::NONE);
+    a.commit_pending();
+    assert_eq!(px(&a, 140, 85)[1], 0, "rotated paste is at the cursor, not the origin");
+    assert_eq!(px(&a, 1, 1), [255, 255, 255, 255], "origin is untouched");
+}

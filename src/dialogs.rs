@@ -13,7 +13,7 @@ pub enum Dialog {
     LayerProps { uid: u64, idx: usize, before: Layer, name: String, visible: bool, opacity: u8, blend: LayerBlend },
     Filter { uid: u64, idx: usize, before: Layer, filter: Filter, initial: Filter, applied: Option<Filter>, sel_curve: Option<usize>, job: Option<FilterJob>, pad: Option<egui::TextureHandle> },
     RotateZoom { uid: u64, idx: usize, before: Layer, angle: f32, pan: (f32, f32), zoom: f32, applied: Option<(f32, (f32, f32), f32)> },
-    PasteExpand { img: tiny_skia::Pixmap, new_layer: bool },
+    PasteExpand { img: tiny_skia::Pixmap, new_layer: bool, pointer: Option<egui::Pos2> },
     ConfirmClose { uid: u64 },
     FlattenSave { uid: u64, path: std::path::PathBuf, close_after: bool },
     ExportJpeg { uid: u64, path: std::path::PathBuf, quality: u8 },
@@ -1085,7 +1085,7 @@ impl App {
                     _ => true,
                 }
             }
-            Dialog::PasteExpand { img, new_layer } => {
+            Dialog::PasteExpand { img, new_layer, pointer } => {
                 let mut choice = 0u8;
                 egui::Modal::new("pasteexp".into()).show(ctx, |ui| {
                     ui.set_width(380.0);
@@ -1119,7 +1119,8 @@ impl App {
                 if nl {
                     self.docs[self.cur].add_layer();
                 }
-                self.begin_paste(img, 0, 0, if nl { "Paste Into New Layer" } else { "Paste" });
+                let (ox, oy) = self.paste_origin(img.width(), img.height(), *pointer);
+                self.begin_paste(img, ox, oy, if nl { "Paste Into New Layer" } else { "Paste" });
                 false
             }
             Dialog::FlattenSave { uid, path, close_after } => {

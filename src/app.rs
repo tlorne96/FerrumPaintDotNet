@@ -87,6 +87,9 @@ pub struct App {
     pub pending_dirty: bool,
     pub drag: Option<DragInfo>,
     pub clone_source: Option<egui::Pos2>,
+    /// Last point of the Pencil / Paintbrush / Eraser (document uid, image position, button);
+    /// arrow keys extend the line from here.
+    pub pen: Option<(u64, egui::Pos2, egui::PointerButton)>,
     /// Region of the active layer changed by the in-progress brush stroke (for partial texture updates).
     pub stroke_dirty: Option<[i32; 4]>,
     pub show: [bool; 4],
@@ -174,6 +177,7 @@ impl App {
             pending_dirty: false,
             drag: None,
             clone_source: None,
+            pen: None,
             stroke_dirty: None,
             show: [true; 4],
             window_gen: [0; 4],
@@ -421,19 +425,21 @@ impl App {
                 }
             }
             Cmd::Paste | Cmd::PasteNewLayer => {
+                // Capture before reading the system clipboard or opening a size dialog.
+                let pointer = ctx.input(|i| i.pointer.hover_pos());
                 let Some(img) = self.clipboard_image() else {
                     self.msg("The clipboard does not contain an image.");
                     return;
                 };
                 let doc = &self.docs[self.cur];
                 if img.width() > doc.width || img.height() > doc.height {
-                    self.dialog = Some(Dialog::PasteExpand { img, new_layer: cmd == Cmd::PasteNewLayer });
+                    self.dialog = Some(Dialog::PasteExpand { img, new_layer: cmd == Cmd::PasteNewLayer, pointer });
                     return;
                 }
                 if cmd == Cmd::PasteNewLayer {
                     self.docs[self.cur].add_layer();
                 }
-                let (ox, oy) = self.paste_origin(img.width(), img.height());
+                let (ox, oy) = self.paste_origin(img.width(), img.height(), pointer);
                 let name = if cmd == Cmd::PasteNewLayer { "Paste Into New Layer" } else { "Paste" };
                 self.begin_paste(img, ox, oy, name);
             }
@@ -557,11 +563,21 @@ impl App {
         }
     }
 
-    fn paste_origin(&self, w: u32, h: u32) -> (i32, i32) {
+    /// Centre a clipboard paste at the canvas cursor, or in the visible image when the cursor
+    /// is elsewhere (e.g. the Edit menu). Keep fitting pastes inside the document bounds.
+    pub(crate) fn paste_origin(&self, w: u32, h: u32, pointer: Option<egui::Pos2>) -> (i32, i32) {
         let doc = &self.docs[self.cur];
-        let tl = self.to_image(self.canvas_rect, self.canvas_rect.min);
-        let ox = (tl.x.floor() as i32).min(doc.width as i32 - w as i32).max(0);
-        let oy = (tl.y.floor() as i32).min(doc.height as i32 - h as i32).max(0);
+        let rect = self.canvas_rect;
+        let image_rect = Rect::from_two_pos(
+            self.to_screen(rect, egui::Pos2::ZERO),
+            self.to_screen(rect, egui::pos2(doc.width as f32, doc.height as f32)),
+        );
+        let visible = image_rect.intersect(rect);
+        let fallback = if visible.is_positive() { visible.center() } else { rect.center() };
+        let screen = pointer.filter(|p| p.x.is_finite() && p.y.is_finite() && rect.contains(*p)).unwrap_or(fallback);
+        let centre = self.to_image(rect, screen);
+        let ox = ((centre.x - w as f32 / 2.0).round() as i32).clamp(0, (doc.width as i32 - w as i32).max(0));
+        let oy = ((centre.y - h as f32 / 2.0).round() as i32).clamp(0, (doc.height as i32 - h as i32).max(0));
         (ox, oy)
     }
 
@@ -893,7 +909,9 @@ impl App {
         if let Some(d) = arrow {
             if !a {
                 let d = if c { d * 10.0 } else { d };
-                if self.space_down || !self.nudge(d) {
+                if !self.space_down && self.pen_arrow(d) {
+                    // drew a segment with the pen tool
+                } else if self.space_down || !self.nudge(d) {
                     // pan the canvas instead
                     if let Some(doc) = self.doc_mut() {
                         doc.view.center += d * 20.0 / doc.view.zoom;
