@@ -5,7 +5,23 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('0','1')][string]$AllUsers
 )
 $ErrorActionPreference = 'Stop'
+function ConvertTo-InstallerPath([string]$Path) {
+    # Rust canonical paths use the Win32 extended namespace, which PowerShell
+    # 5.1's filesystem provider cannot reliably handle (Join-Path: null drive).
+    if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        return '\\' + $Path.Substring(8)
+    }
+    if ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+        $normal = $Path.Substring(4)
+        if ($normal -notmatch '^[A-Za-z]:\\') { throw 'Unsupported Windows device path. No installation performed.' }
+        return $normal
+    }
+    if ($Path.StartsWith('\\.\', [StringComparison]::Ordinal)) { throw 'Unsupported Windows device path. No installation performed.' }
+    return $Path
+}
 try {
+    $Installer = ConvertTo-InstallerPath $Installer
+    $Executable = ConvertTo-InstallerPath $Executable
     $dir = [IO.Path]::GetDirectoryName($Executable)
     if (-not (Test-Path -LiteralPath (Join-Path $dir 'unins000.exe'))) { throw 'Missing existing installation. Refusing to install elsewhere.' }
     $scope = if ($AllUsers -eq '1') { '/ALLUSERS' } else { '/CURRENTUSER' }
@@ -23,5 +39,6 @@ try {
     exit 0
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
+    [Console]::Error.WriteLine($_.InvocationInfo.PositionMessage)
     exit 1
 }

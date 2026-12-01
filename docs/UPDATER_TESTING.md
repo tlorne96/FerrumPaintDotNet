@@ -1,6 +1,6 @@
 # In-app updater: implementation and test status
 
-The in-app updater is introduced in v0.1.9. The local implementation was verified on Windows on 1 December 2026. The results below describe the local tests; platform build/package results are available in [GitHub Actions](https://github.com/tlorne96/FerrumPaintDotNet/actions).
+The in-app updater was introduced in v0.1.9. This document records its initial Windows validation and the canonical-path failure found during the first real v0.1.9-to-v0.2.0 upgrade on 1 December 2026. Platform build/package results are available in [GitHub Actions](https://github.com/tlorne96/FerrumPaintDotNet/actions).
 
 ## User flow
 
@@ -25,9 +25,26 @@ Windows updates the existing installer-managed directory and scope. Ubuntu packa
 - macOS shell helper passed `bash -n` syntax validation.
 - `git diff --check` found no whitespace errors.
 
+## Windows canonical-path regression and repair
+
+The installed v0.1.9 helper passed `std::fs::canonicalize`'s `\\?\C:\...` executable path into PowerShell 5.1. `Join-Path` rejected that extended namespace with **Cannot process argument because the value of argument "drive" is null**. The v0.2.0 installer never started; the old app reopened and recovery snapshots were retained. Both published Windows v0.1.9 and v0.2.0 contain this helper defect.
+
+The local repair normalizes extended DOS and UNC paths to the equivalent standard Windows paths before using PowerShell or Inno Setup. It preserves the installation destination and scope, refuses unsupported device namespaces, and retains the no-force-close/no-reboot safeguards. Failure logs now include the failing script location.
+
+Validation after the repair:
+
+- The strengthened isolated installer test first reproduced the original error with canonical paths while normal paths succeeded.
+- After the fix, both normal and canonical executable/installer paths passed real disposable Inno Setup upgrades. Payload replacement, unchanged install directory and preserved user settings were verified; an incorrect expected version was still rejected.
+- Pure conversion checks cover DOS paths containing spaces/brackets, extended UNC paths (including lowercase `unc`) and rejection of unsupported device paths. These checks do not access network shares.
+- All **79 Rust tests passed**, with 9 opt-in tests ignored, and the corrected app rebuilt successfully.
+- The release workflow now runs the isolated Windows installer test after building the installer. This new CI step has not yet run remotely.
+- The real installed editor, original documents and failed-update recovery files were not modified during these tests.
+
+A build containing the repair must be installed **manually once** over an affected Windows installation. Merely publishing a newer installer cannot fix the old helper that runs before the new app is installed. Do not replace published v0.2.0 assets in place; ship the repair in a new release.
+
 ## Not yet tested end to end
 
-The detached-helper handoff plus a genuine newer installed app and session relaunch has not been exercised as one complete upgrade. There is no newer published release available yet. Windows all-users UAC approval/cancellation was not exercised. Ubuntu installation/authentication/rollback and macOS mounting, administrator authentication and bundle replacement have not been run on their operating systems for this change. Windows is the only installed Rust target on the current development computer. Ubuntu/macOS CI should compile and test the changes before release, followed by real upgrade tests on those platforms.
+The genuine installed v0.1.9-to-v0.2.0 attempt exposed the path error above; a complete detached-helper upgrade and recovery-session relaunch has not yet been repeated with the repair. Windows all-users UAC approval/cancellation was not exercised. Ubuntu installation/authentication/rollback and macOS mounting, administrator authentication and bundle replacement have not been run as in-app upgrades on their operating systems. These are separate from successful package/build CI checks and require real upgrade tests on those platforms.
 
 ## Repeating the isolated Windows installer test
 
