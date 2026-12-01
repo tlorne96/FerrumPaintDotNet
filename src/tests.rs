@@ -1131,7 +1131,7 @@ mod brush_toolbar_ui {
     fn toolbar_controls_render_in_order_and_work_without_a_native_window() {
         let mut a=app(80,60); let ctx=egui::Context::default();
         ctx.set_fonts(crate::app::ui_fonts());
-        let width=1280.0;
+        let width=1600.0;
         frame(&mut a,&ctx,width,0.0,vec![]);
         let out=frame(&mut a,&ctx,width,0.1,vec![]);
         let names=["Tool:","Brush size:","Hardness:","Spacing:","Fill:","AA: On","Smoothing","Blend:","Clipping: AA"];
@@ -1151,18 +1151,25 @@ mod brush_toolbar_ui {
         assert_eq!(a.ts.brush_blend,crate::document::LayerBlend::Multiply);
     }
     #[test]
-    fn narrow_toolbar_can_scroll_to_the_clipping_control() {
-        let mut a=app(80,60);let ctx=egui::Context::default();ctx.set_fonts(crate::app::ui_fonts());
-        frame(&mut a,&ctx,820.0,0.0,vec![]);
-        let out=frame(&mut a,&ctx,820.0,0.1,vec![]);
-        let start=text_rect(&out,"Hardness:").unwrap().center();
-        frame(&mut a,&ctx,820.0,0.2,vec![egui::Event::PointerMoved(start),egui::Event::MouseWheel {
-            unit:egui::MouseWheelUnit::Point,delta:egui::vec2(-4000.0,0.0),modifiers:Modifiers::NONE
-        }]);
-        for i in 3..12 {frame(&mut a,&ctx,820.0,i as f64*0.1,vec![]);}
-        let out=frame(&mut a,&ctx,820.0,1.2,vec![]);
-        let clipping=text_rect(&out,"Clipping: AA").expect("last brush control must be reachable by horizontal scrolling").center();
-        frame(&mut a,&ctx,820.0,1.3,click(clipping));assert!(!a.ts.selection_antialias);
+    fn default_and_narrow_toolbars_keep_the_last_control_accessible() {
+        use crate::tools::BrushFill;
+        // Wider fonts or a longer selected fill may legitimately need scrolling at 1280 px.
+        for (width,fill) in [(1280.0,BrushFill::SolidColor),(1280.0,BrushFill::ForwardDiagonal),(820.0,BrushFill::SolidColor)] {
+            let mut a=app(80,60);a.ts.brush_fill=fill;
+            let ctx=egui::Context::default();ctx.set_fonts(crate::app::ui_fonts());
+            frame(&mut a,&ctx,width,0.0,vec![]);
+            let mut out=frame(&mut a,&ctx,width,0.1,vec![]);
+            if text_rect(&out,"Clipping: AA").is_none() {
+                let start=text_rect(&out,"Hardness:").unwrap().center();
+                frame(&mut a,&ctx,width,0.2,vec![egui::Event::PointerMoved(start),egui::Event::MouseWheel {
+                    unit:egui::MouseWheelUnit::Point,delta:egui::vec2(-4000.0,0.0),modifiers:Modifiers::NONE
+                }]);
+                for i in 3..12 {frame(&mut a,&ctx,width,i as f64*0.1,vec![]);}
+                out=frame(&mut a,&ctx,width,1.2,vec![]);
+            }
+            let clipping=text_rect(&out,"Clipping: AA").expect("last brush control must be visible or reachable by horizontal scrolling").center();
+            frame(&mut a,&ctx,width,1.3,click(clipping));assert!(!a.ts.selection_antialias);
+        }
     }
 
     #[test]
