@@ -14,7 +14,7 @@ Fill provides Solid Color and nine original procedural patterns, using both colo
 
 - `cargo test --offline --locked --release`: **79 passed, 0 failed, 9 ignored**. The ignored tests are opt-in fixtures, timing/gallery tests and the live updater network test; the brush timing test was run separately below.
 - Tests cover edge hardness, AA-off behavior, spacing phase, event/preview batching, smoothing and final release positions, all blend modes, unchanged pixels outside coverage, selection clipping, pattern colour reversal, preference serialization, arrow-key painting/erasing and undo/redo.
-- Headless egui tests verify toolbar order at 1280 px, direct fractional size entry, clickable AA/blend/smoothing controls, the Eraser's supported controls, and scrolling to the last control at 820 px.
+- Headless egui tests use the actual application's compact theme and native fonts. They verify toolbar order at 1280 px, direct fractional size entry, clickable AA/blend/smoothing controls, the Eraser's supported controls, and scrolling to the last control at 820 px. Using egui's larger default style was caught and corrected during Ubuntu release CI.
 - A release Windows executable was built and launched. App-only captures at 1800, 1280 and 820 px confirmed the toolbar layout. The preview's isolated settings file confirmed saving on clean exit. The installed app's preferences and the user's original images were not changed during this verification.
 - The preview executable's SHA-256 matches the successful build, and its Windows executable header was checked. `git diff --check` passed. The non-test build reports one dead-code warning for the `blend_clone` wrapper; the normal Clone/Smart Clone regressions pass.
 

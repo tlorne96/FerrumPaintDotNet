@@ -1104,6 +1104,9 @@ fn brush_blend_is_independent_of_layer_blend_and_respects_selection() {
 mod brush_toolbar_ui {
     use super::*;
     fn frame(a: &mut App, ctx: &egui::Context, width: f32, time: f64, events: Vec<egui::Event>) -> egui::FullOutput {
+        // Match App::new: native font metrics must be tested with Ferrum's compact style,
+        // not egui's larger defaults (which clipped the last control on Ubuntu).
+        crate::theme::install(ctx, crate::theme::ThemeMode::Dark);
         ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 700.0))),
             time: Some(time), events, ..Default::default()
