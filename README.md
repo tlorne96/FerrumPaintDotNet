@@ -105,6 +105,8 @@ The full list is under **Help → Keyboard Shortcuts** (F1) in the app.
 
 You need a recent stable Rust toolchain (installed through [rustup](https://rustup.rs)).
 
+**Maintaining releases?** Stable version-tag pushes automatically build, test, verify and publish all three installers. Manual Release workflow runs never publish. See the [CI/CD runbook](docs/CI_CD.md) for gates, dry runs and recovery.
+
 ### Windows
 
 ```powershell

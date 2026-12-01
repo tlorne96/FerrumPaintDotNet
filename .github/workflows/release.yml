@@ -3,84 +3,251 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Full build and verification only; this event never creates or publishes a release.
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      tag: ${{ steps.source.outputs.tag }}
+      publish: ${{ steps.source.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test release gates
+        run: python -m unittest discover -s packaging/ci -p 'test_*.py' -v
+      - name: Lint every workflow
+        run: bash packaging/ci/check-workflows.sh
+      - name: Validate source version, tag and release notes
+        id: source
+        run: python packaging/ci/release.py preflight
+      - name: Require tagged source to be on main
+        if: steps.source.outputs.publish == 'true'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+  windows:
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-      - name: Test
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Locked release tests
         run: cargo test --locked --release
-      - name: Build installer
+      - name: Build installer with locked dependencies
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
+      - name: Check executable and installer versions
+        shell: pwsh
+        run: |
+          foreach ($file in @('target\release\ferrum-paint.exe', "dist\FerrumPaint-$env:VERSION-Setup.exe")) {
+            $actual = (Get-Item -LiteralPath $file).VersionInfo.ProductVersion
+            if ($actual -notin @($env:VERSION, "$env:VERSION.0")) { throw "Unexpected ProductVersion $actual in $file" }
+          }
+          git diff --exit-code -- Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging changed Cargo.lock' }
       - name: Test Windows updater install paths
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\updater\test-windows.ps1 -Executable "$pwd\target\release\ferrum-paint.exe" -Compiler "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\updater\test-windows.ps1 -Executable "$pwd\target\release\ferrum-paint.exe" -Compiler "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+      - name: Record exact tested installer
+        run: python packaging/ci/release.py record --platform windows --file "dist/FerrumPaint-${{ env.VERSION }}-Setup.exe" --output dist/windows-manifest.json --version "${{ env.VERSION }}" --commit "${{ github.sha }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: dist/*.exe
+          name: release-windows
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/FerrumPaint-${{ env.VERSION }}-Setup.exe
+            dist/windows-manifest.json
 
   ubuntu:
+    needs: preflight
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libgl1-mesa-dev \
             libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
-      - name: Test
+      - name: Locked release tests
         run: cargo test --locked --release
-      - name: Build .deb
+      - name: Build .deb with pinned packaging tool and locked dependencies
         run: |
-          cargo install cargo-deb --locked
-          cargo deb
+          cargo install cargo-deb --version 3.8.0 --locked
+          cargo deb -- --locked
+          git diff --exit-code -- Cargo.lock
+      - name: Record exact built package
+        run: python packaging/ci/release.py record --platform ubuntu --file "target/debian/ferrum-paint_${VERSION}-1_amd64.deb" --output target/debian/ubuntu-manifest.json --version "$VERSION" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: ubuntu-deb
-          path: target/debian/*.deb
+          name: release-ubuntu
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            target/debian/ferrum-paint_${{ env.VERSION }}-1_amd64.deb
+            target/debian/ubuntu-manifest.json
+
+  ubuntu-install:
+    needs: [preflight, ubuntu]
+    uses: ./.github/workflows/ubuntu-install-test.yml
+    with:
+      artifact-name: release-ubuntu
+      version: ${{ needs.preflight.outputs.version }}
 
   macos:
+    needs: preflight
     runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Locked release tests
         run: cargo test --locked --release
-      - name: Build universal app and dmg
-        run: bash packaging/macos/build-dmg.sh
+      - name: Build universal app and DMG
+        run: |
+          bash packaging/macos/build-dmg.sh
+          git diff --exit-code -- Cargo.lock
+      - name: Verify the exact DMG and installed app contents
+        run: |
+          dmg="dist/FerrumPaint-$VERSION-macOS.dmg"
+          hdiutil verify "$dmg"
+          mount="$RUNNER_TEMP/ferrum-dmg"
+          mkdir -p "$mount"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          app="$mount/Ferrum Paint.app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION"
+          bin="$app/Contents/MacOS/ferrum-paint"
+          lipo "$bin" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          "$bin" --write-icon "$RUNNER_TEMP/icon.png" 128
+          "$bin" --convert "$RUNNER_TEMP/icon.png" "$RUNNER_TEMP/icon.pdn"
+          "$bin" --convert "$RUNNER_TEMP/icon.pdn" "$RUNNER_TEMP/icon.ferrum"
+          "$bin" --convert "$RUNNER_TEMP/icon.ferrum" "$RUNNER_TEMP/back.png"
+          cmp "$RUNNER_TEMP/icon.png" "$RUNNER_TEMP/back.png"
+      - name: Record exact tested DMG
+        run: python packaging/ci/release.py record --platform macos --file "dist/FerrumPaint-$VERSION-macOS.dmg" --output dist/macos-manifest.json --version "$VERSION" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
-          path: dist/*.dmg
-  release:
-    needs: [windows, ubuntu, macos]
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+          name: release-macos
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/FerrumPaint-${{ env.VERSION }}-macOS.dmg
+            dist/macos-manifest.json
+
+  verify:
+    needs: [preflight, windows, ubuntu, ubuntu-install, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: artifacts
-      - uses: softprops/action-gh-release@v2
+      - name: Verify build provenance, hashes and package headers; assemble checksums
+        run: python packaging/ci/release.py assemble --artifacts artifacts --output validated --version "${{ needs.preflight.outputs.version }}" --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
         with:
-          name: Ferrum Paint ${{ github.ref_name }}
-          draft: true
-          fail_on_unmatched_files: true
-          body_path: docs/releases/${{ github.ref_name }}.md
-          files: |
-            artifacts/windows-installer/*.exe
-            artifacts/ubuntu-deb/*.deb
-            artifacts/macos-dmg/*.dmg
+          name: validated-release
+          path: validated/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Report verified build
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          PUBLISH: ${{ needs.preflight.outputs.publish }}
+        run: |
+          {
+            echo "## Verified v$VERSION"
+            echo
+            echo "Source: \`$GITHUB_SHA\`"
+            echo "Windows installer, Ubuntu 26.04/24.04 installation checks, universal macOS DMG and package hashes passed."
+            echo
+            echo "Stable publication enabled: **$PUBLISH**. Manual dispatch never publishes."
+            echo
+            echo '```text'
+            cat validated/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [preflight, verify]
+    if: github.event_name == 'push' && needs.preflight.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # Serialise stable/latest updates across different version tags.
+    concurrency:
+      group: ferrum-stable-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-release
+          path: validated
+      - name: Stage, download-verify and publish latest stable
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python packaging/ci/release.py publish --directory validated --version "${{ needs.preflight.outputs.version }}" --commit "$GITHUB_SHA"

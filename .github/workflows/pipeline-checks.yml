@@ -1,0 +1,29 @@
+name: Pipeline checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Release-gate regression tests (mock GitHub, no installers)
+        run: python -m unittest discover -s packaging/ci -p 'test_*.py' -v
+      - name: Source version and release notes
+        run: python packaging/ci/release.py preflight
+      - name: Check workflow syntax with checksum-verified actionlint
+        run: bash packaging/ci/check-workflows.sh

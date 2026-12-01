@@ -3,8 +3,8 @@
 set -euo pipefail
 VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-apple-darwin
+cargo build --locked --release --target aarch64-apple-darwin
+cargo build --locked --release --target x86_64-apple-darwin
 rm -rf dist/macos && mkdir -p dist/macos
 APP="dist/macos/Ferrum Paint.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
