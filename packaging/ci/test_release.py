@@ -309,5 +309,20 @@ class RedirectTests(unittest.TestCase):
                 SafeRedirect().redirect_request(req, io.BytesIO(), 302, "found", {}, url)
 
 
+class WorkflowContractTests(unittest.TestCase):
+    def test_ubuntu_app_version_is_not_os_release_version(self):
+        root = Path(__file__).resolve().parents[2]
+        text = (root / ".github/workflows/ubuntu-install-test.yml").read_text(encoding="utf-8")
+        self.assertIn("APP_VERSION: ${{ inputs.version }}", text)
+        self.assertNotIn("$VERSION", text)
+        self.assertNotIn("${VERSION}", text)
+        self.assertIn("${APP_VERSION}-1_amd64.deb", text)
+
+    def test_windows_fixed_width_version_is_normalized(self):
+        root = Path(__file__).resolve().parents[2]
+        text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn(".VersionInfo.ProductVersion.Trim()", text)
+
+
 if __name__ == "__main__":
     unittest.main()

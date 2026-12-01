@@ -26,7 +26,7 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ inputs.version }}
+      APP_VERSION: ${{ inputs.version }}
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Prepare clean container for source and checksum validation
@@ -44,17 +44,17 @@ jobs:
         run: |
           python3 packaging/ci/release.py preflight
           python3 packaging/ci/release.py verify-record --platform ubuntu \
-            --file "package/ferrum-paint_${VERSION}-1_amd64.deb" --manifest package/ubuntu-manifest.json \
-            --version "$VERSION" --commit "$GITHUB_SHA"
-          test "$(dpkg-deb -f "package/ferrum-paint_${VERSION}-1_amd64.deb" Package)" = ferrum-paint
-          test "$(dpkg-deb -f "package/ferrum-paint_${VERSION}-1_amd64.deb" Version)" = "$VERSION-1"
-          test "$(dpkg-deb -f "package/ferrum-paint_${VERSION}-1_amd64.deb" Architecture)" = amd64
+            --file "package/ferrum-paint_${APP_VERSION}-1_amd64.deb" --manifest package/ubuntu-manifest.json \
+            --version "$APP_VERSION" --commit "$GITHUB_SHA"
+          test "$(dpkg-deb -f "package/ferrum-paint_${APP_VERSION}-1_amd64.deb" Package)" = ferrum-paint
+          test "$(dpkg-deb -f "package/ferrum-paint_${APP_VERSION}-1_amd64.deb" Version)" = "$APP_VERSION-1"
+          test "$(dpkg-deb -f "package/ferrum-paint_${APP_VERSION}-1_amd64.deb" Architecture)" = amd64
       - name: Install the verified .deb with apt and check installed version
         run: |
           . /etc/os-release
           echo "Testing on $PRETTY_NAME"
-          apt-get install -y "./package/ferrum-paint_${VERSION}-1_amd64.deb"
-          test "$(dpkg-query -W -f='${Version}' ferrum-paint)" = "$VERSION-1"
+          apt-get install -y "./package/ferrum-paint_${APP_VERSION}-1_amd64.deb"
+          test "$(dpkg-query -W -f='${Version}' ferrum-paint)" = "$APP_VERSION-1"
           dpkg -s ferrum-paint
       - name: Check installed files and all runtime-loaded libraries
         run: |
@@ -95,7 +95,7 @@ jobs:
           kill "$pid"
           . /etc/os-release
           {
-            echo "### $PRETTY_NAME — v$VERSION"
+            echo "### $PRETTY_NAME — v$APP_VERSION"
             echo "- Exact build artifact hash and source SHA verified before apt installation: \`$GITHUB_SHA\`"
             echo '- Installed version and linked/runtime-loaded libraries verified'
             echo '- PNG -> .pdn -> .ferrum -> PNG round trip identical'
