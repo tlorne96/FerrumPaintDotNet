@@ -71,6 +71,7 @@ pub enum Cmd {
     SwapColors,
     ToggleTheme,
     SetTheme(crate::theme::ThemeMode),
+    CheckUpdates,
 }
 
 pub struct App {
@@ -124,10 +125,11 @@ pub struct App {
     pub theme_mode: crate::theme::ThemeMode,
     /// The native title-bar theme must be sent again once the window exists.
     pub native_theme_pending: bool,
+    pub updater: crate::updater::State,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>, resume: Option<PathBuf>) -> Self {
         let ctx = &cc.egui_ctx;
         let mode = crate::theme::load_theme_mode();
         ctx.set_fonts(ui_fonts());
@@ -157,6 +159,20 @@ impl App {
             if let Some(&t) = Tool::ALL.iter().find(|t| t.name().eq_ignore_ascii_case(&name)) {
                 app.tool = t;
             }
+        }
+        if let Some(path) = resume {
+            match crate::update_session::restore(&mut app, &path) {
+                Ok(()) => {
+                    let msg = crate::update_helper::read_outcome(&path).map(|o| o.message).unwrap_or_else(|| "Your update recovery session was reopened.".into());
+                    app.dialog = Some(Dialog::Message(msg));
+                }
+                Err(e) => app.dialog = Some(Dialog::Message(format!("Cannot restore the update session: {e}\nYour backups remain at {}", path.display()))),
+            }
+        }
+        // Explicit developer-only hook: never check silently on ordinary startup.
+        if std::env::var_os("FERRUM_CHECK_UPDATES").is_some() {
+            app.updater.start_check(ctx);
+            app.dialog = Some(Dialog::Updates);
         }
         app
     }
@@ -207,6 +223,7 @@ impl App {
             dark: true,
             theme_mode: crate::theme::ThemeMode::System,
             native_theme_pending: true,
+            updater: crate::updater::State::default(),
         };
         for f in files {
             app.open_path(&f);
@@ -267,6 +284,13 @@ impl App {
     pub fn run(&mut self, ctx: &egui::Context, cmd: Cmd) {
         // Commands that don't need a document
         match &cmd {
+            Cmd::CheckUpdates => {
+                if !matches!(self.updater.phase, crate::updater::Phase::Ready(_)) {
+                    self.updater.start_check(ctx);
+                }
+                self.dialog = Some(Dialog::Updates);
+                return;
+            }
             Cmd::New => {
                 self.commit_pending();
                 let (w, h) = self
@@ -1076,6 +1100,24 @@ impl App {
     // ------------------------------------------------------------------------------------------
     // Frame
 
+    pub fn install_update(&mut self, ctx: &egui::Context) {
+        let Some(package) = self.updater.take_package() else { return };
+        let result = crate::update_session::save(self, package.dir.path())
+            .and_then(|session| crate::update_helper::launch(&package, &session));
+        match result {
+            Ok(()) => {
+                // The detached helper owns these files now. Keep them for relaunch/recovery.
+                let _ = package.dir.keep();
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.updater.phase = crate::updater::Phase::Ready(package);
+                self.dialog = Some(Dialog::Message(format!("Update was not started: {e}\nYour editor and original files are unchanged.")));
+            }
+        }
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.docs.get(self.cur) {
             Some(d) => format!("{}{} - {}", d.name, if d.is_dirty() { "*" } else { "" }, APP_NAME),
@@ -1176,6 +1218,7 @@ impl eframe::App for App {
             crate::theme::set_mode(ctx, self.theme_mode);
         }
         self.dark = ctx.theme() == egui::Theme::Dark;
+        self.updater.poll(ctx);
         self.handle_dropped_files(ctx);
         self.handle_keys(ctx);
         self.sync_hsv();

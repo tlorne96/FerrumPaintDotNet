@@ -105,3 +105,14 @@ The user added BoltBait's pack to the demo folder. It is freeware: https://www.b
 - Artistic: Dream (screen with a blurred copy), Pastel. Color: Complementary Colors. Stylize: Floyd-Steinberg Dithering (the standard 7/3/5/1 error-diffusion kernel, Floyd & Steinberg 1976).
 - Object: Switch Alpha to Gray, Switch Gray to Alpha, Feather Object, Bevel Object, Inner Shadow (all built on the Euclidean distance transform already used by Outline Object). Render: Grid / Checkerboard.
 - Skipped because Ferrum already has an equivalent: Flip, Gaussian Blur+, Sharpen Classic, Oil Paint+, Edge Detect Classic, Drop Shadow+, Vignette+, Outline Object/Selection. Skipped for now: Charts, Calendar, Dimensions, Meme Maker, Text Fun Factory, Seam Carving, Level Horizon, Remove Dust, Fill from Clipboard/File, Paste Alpha, Apply Alpha Mask, HSV Gradients, Hue/Sat+, Flames, Polygon/Stars, Sharpen Landscape, the selection tools.
+
+
+## In-app updater (2026-12-01)
+
+The updater is original Ferrum Paint code, not based on Paint.NET's updater.
+- GitHub's public latest-release API excludes drafts and prereleases and exposes package URLs and SHA-256 digests: https://docs.github.com/en/rest/releases/releases and https://docs.github.com/en/rest/releases/assets . The live v0.1.8 assets each include `digest: sha256:...` at https://api.github.com/repos/tlorne96/FerrumPaintDotNet/releases/latest . HTTPS authenticates the repository connection; the digest detects corrupted or substituted download bytes, not compromise of the repository account itself.
+- Inno Setup's documented silent upgrade flags preserve the existing installation rather than uninstalling it: https://jrsoftware.org/ishelp/topic_setupcmdline.htm . Use /VERYSILENT, /SP-, /NORESTART, /NOCLOSEAPPLICATIONS, the current install directory and matching user/all-user scope. Never force-close running editors or reboot the PC.
+- reqwest's public blocking client API provides HTTPS-only requests, TLS validation, timeouts and redirect policies: https://docs.rs/reqwest/0.12.25/reqwest/blocking/struct.ClientBuilder.html . HTTP work runs on worker threads, not the egui thread.
+- Ubuntu's pkexec is the system authentication frontend, not an in-app password collection mechanism: https://manpages.ubuntu.com/manpages/noble/man1/pkexec.1.html . An Ubuntu package update uses apt-get to keep the package database consistent.
+- macOS disk-image attachment/detachment reference: https://ss64.com/mac/hdiutil.html . The updater mounts the downloaded DMG read-only, checks the bundle identity/version, stages the replacement next to the current bundle and keeps a rollback bundle.
+- Updates are explicitly requested in Help; there is no hidden recurring update check, automatic installation or telemetry. Restart safety uses verified native recovery copies of open documents and never writes over the user's originals.

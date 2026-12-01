@@ -21,6 +21,7 @@ pub enum Dialog {
     About,
     Shortcuts,
     Message(String),
+    Updates,
 }
 
 impl Dialog {
@@ -615,6 +616,18 @@ impl App {
             ui.separator();
         };
         match d {
+            Dialog::Updates => {
+                let mut action = crate::updater::Action::None;
+                egui::Modal::new("updates".into()).show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    action = self.updater.ui(ui);
+                });
+                match action {
+                    crate::updater::Action::None => true,
+                    crate::updater::Action::Close => false,
+                    crate::updater::Action::Install => { self.install_update(ctx); false }
+                }
+            }
             Dialog::Message(m) => {
                 let mut close = false;
                 egui::Modal::new("msg".into()).show(ctx, |ui| {

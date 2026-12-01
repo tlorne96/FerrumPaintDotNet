@@ -218,6 +218,8 @@ impl App {
         ui.menu_button("Help", |ui| {
             ui.set_min_width(SC_MENU_W);
             if item(ui, "Keyboard Shortcuts", "F1", true) { c(Cmd::Shortcuts, true) }
+            if item(ui, "Check for Updates…", "", true) { c(Cmd::CheckUpdates, true) }
+            ui.separator();
             if item(ui, "About Ferrum Paint", "", true) { c(Cmd::About, true) }
         });
     }

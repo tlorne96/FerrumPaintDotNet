@@ -29,6 +29,16 @@ You get a Start Menu entry, "Open with → Ferrum Paint" for images and `.pdn` f
 
 To uninstall: `sudo apt remove ferrum-paint`.
 
+## Updating from inside Ferrum Paint
+
+Choose **Help → Check for Updates…**. The app checks the latest stable GitHub release only when requested. If a newer version is available, choose **Download update**, then **Update and Restart**. Downloads use validated HTTPS and must match the release asset's SHA-256 digest and advertised size before they can run. Failed or cancelled downloads do not alter the installation.
+
+Windows upgrades the existing installer-managed copy silently, keeping the same install directory, user/all-users scope, shortcuts and settings. There is no uninstall or forced PC reboot; all-users installs may show Windows' UAC prompt. Ubuntu `.deb` installs update through `apt-get` using the system's `pkexec` authentication dialog. Per-user `~/.local/bin` installs replace their binary in place and keep a backup. macOS replaces the installed app bundle and retains the previous bundle as a rollback copy; protected Applications folders may request system administrator authentication.
+
+Before the app closes, it creates and verifies native recovery copies of every open document, including unsaved layers and selections. The updated app reopens them with their original names, paths and unsaved status. Your original image/project files are not overwritten by updating. Undo/redo history is reset by the restart. If installation fails or authentication is cancelled, the helper attempts to reopen the existing app with the same recovery session. Recovery files are retained in a private `ferrum-update-*` directory under your application data, not the OS temporary folder: `%LOCALAPPDATA%\ferrum-paint\updates` on Windows, `~/.local/share/ferrum-paint/updates` (or `$XDG_DATA_HOME/ferrum-paint/updates`) on Ubuntu, and `~/Library/Application Support/Ferrum Paint/Updates` on Mac.
+
+The updater must first be installed once using a release containing this feature; older releases cannot add a menu to themselves. Portable/development Windows builds and macOS apps running from a mounted DMG are not silently converted into installed copies. Install or move the packaged app once, then use the menu for subsequent upgrades. The app does not check periodically or install automatically in the background.
+
 ## Opening your Paint.NET files
 
 **File → Open** (Ctrl+O) opens `.pdn` files saved by Paint.NET 3.x to 5.x, with all layers, names, visibility, opacity and blend modes kept. **Save** (Ctrl+S) writes it back as a `.pdn` that Paint.NET opens, so you can move between the two programs. **Save As** also offers `.ferrum` and flat formats, and **File → Export** gives you a flat PNG or JPEG.

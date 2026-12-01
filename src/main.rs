@@ -20,6 +20,9 @@ mod text;
 mod theme;
 mod tools;
 mod ui;
+mod updater;
+mod update_helper;
+mod update_session;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +30,22 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|s| s == "--version").unwrap_or(false) {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.first().map(|s| s == "--apply-update").unwrap_or(false) {
+        let result = args.get(1).ok_or_else(|| "Missing update plan".to_string())
+            .and_then(|p| update_helper::run(std::path::Path::new(p)));
+        if let Err(e) = result { eprintln!("{e}"); std::process::exit(1); }
+        return Ok(());
+    }
+    let resume = if args.first().map(|s| s == "--resume-update").unwrap_or(false) {
+        if args.len() < 2 { eprintln!("Missing recovery session"); std::process::exit(2); }
+        let path = PathBuf::from(args.remove(1));
+        args.remove(0);
+        Some(path)
+    } else { None };
     // `--write-icon <path.png> [size]` exports the procedurally drawn app icon (used for packaging).
     if args.first().map(|s| s == "--write-icon").unwrap_or(false) {
         let path = args.get(1).cloned().unwrap_or_else(|| "ferrum-paint.png".into());
@@ -78,7 +97,7 @@ fn main() -> eframe::Result<()> {
             .with_icon(icon),
         ..Default::default()
     };
-    eframe::run_native(app::APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))))
+    eframe::run_native(app::APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files, resume)))))
 }
 
 #[cfg(windows)]

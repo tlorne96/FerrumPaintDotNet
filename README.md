@@ -57,6 +57,7 @@ The one exception is a set of effects and tools ported from Zach Walker's (pyroc
 - **Snap to Grid** (**View → Snap to Grid**, Ctrl+; or the toolbar magnet-grid button): shapes, lines/curves, rectangle and ellipse selections, gradients, text placement and moves snap to a grid. The grid size (default 16 px) is set in the View menu or in the toolbar next to the button, and the grid is drawn over the canvas while snapping is on. Freehand tools (brush, pencil, eraser, lasso, etc.) are never snapped. The setting is remembered.
 - **Look**: dark mode and light mode. **View → Theme** offers Use System Setting (the default; on Windows it follows changes to the system theme while the app is running), Light or Dark, and the sun/moon button at the right end of the toolbar switches instantly. The window title bar matches on Windows, and the choice is remembered. Also native UI font (Segoe UI on Windows, Ubuntu on Ubuntu), compact tool-window headers.
 - **Clipboard**: cut, copy, copy merged, paste, paste into new layer and paste into new image. Images are exchanged with other applications through the system clipboard.
+- **In-app updates**: **Help → Check for Updates…** checks the latest stable GitHub release on request. Download, verify and choose **Update and Restart** to upgrade the installed copy. Open documents, unsaved layers and selections are backed up and reopened without overwriting original files; undo/redo history resets. There are no hidden startup checks or automatic installations. Users on versions before 0.1.9 must install an updater-enabled release once. See [INSTALL.md](INSTALL.md) and [updater test status](docs/UPDATER_TESTING.md).
 - **Files**:
   - Native layered format: `.ferrum`. Like `.pdn`, it keeps every layer with its name, visibility, opacity and blend mode, so you can close the app and carry on later without merging anything.
   - New images save as `.ferrum` by default. If you save a layered image as PNG, JPEG or another flat format, Ferrum Paint asks first and offers **Save as .ferrum instead**. Flattening only affects the exported file; the open image keeps its layers.
@@ -153,7 +154,8 @@ To time every effect on a 2000 × 1500 image: `cargo test --release -- --ignored
 
 - Windows: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`), then run `powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1`. The output is `dist\FerrumPaint-<version>-Setup.exe`.
 - Ubuntu: `cargo install cargo-deb`, then `cargo deb`. The output is `target/debian/ferrum-paint_<version>-1_amd64.deb`.
-- Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds both and attaches them to a GitHub Release.
+- macOS: `bash packaging/macos/build-dmg.sh` builds the universal app and disk image.
+- Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds all three and attaches them to a GitHub Release. Manual workflow runs build the artifacts without publishing a release.
 
 ### Exporting the app icon
 
