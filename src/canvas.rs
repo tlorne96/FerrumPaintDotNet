@@ -31,6 +31,8 @@ pub struct StrokeEdit {
     pub color: Col,
     pub other: Col,
     pub offset: Vec2,
+    pub brush: Option<crate::brush::BrushStroke>,
+    pub keyboard: bool,
 }
 
 pub struct SelectEdit {
@@ -356,7 +358,9 @@ impl App {
     /// Finalise any in-progress edit, recording history.
     pub fn commit_pending(&mut self) {
         // Make sure the layer reflects the latest state (points/settings) before recording it.
-        if self.pending_dirty && !self.pending.is_none() {
+        if matches!(&self.pending, Pending::Stroke(s) if matches!(s.tool, Tool::Paintbrush | Tool::Eraser)) {
+            self.render_pending_inner(true);
+        } else if self.pending_dirty && !self.pending.is_none() {
             self.render_pending();
         }
         let pending = std::mem::take(&mut self.pending);
@@ -412,19 +416,33 @@ impl App {
 
     /// Re-render live previews into the target layer.
     pub fn render_pending(&mut self) {
+        self.render_pending_inner(false);
+    }
+
+    fn render_pending_inner(&mut self, finish: bool) {
         let sp = self.shape_params();
         let lp = self.line_params();
         let tp = self.text_params();
         let (primary, secondary) = (self.primary, self.secondary);
-        let (bw, aa, ow) = (self.ts.brush_width, self.ts.antialias, self.ts.overwrite);
+        let (bw, aa) = (self.ts.brush_width, self.ts.antialias);
         let (gk, gt) = (self.ts.gradient, self.ts.grad_transparency);
         let bold = self.ts.bold;
         let smart = self.ts.smart_mode;
+        let brush_options = crate::brush::Options::from_settings(&self.ts);
         let Some(doc) = self.docs.get_mut(self.cur) else { return };
         match &mut self.pending {
             Pending::Stroke(s) => {
                 let incremental = s.tool == Tool::CloneStamp || (s.tool == Tool::SmartClone && smart == crate::smart_clone::SmartMode::Blend);
-                if !incremental && matches!(s.tool, Tool::Paintbrush | Tool::Eraser | Tool::SmartClone) && s.layer < doc.layers.len() {
+                if matches!(s.tool, Tool::Paintbrush | Tool::Eraser) && s.layer < doc.layers.len() {
+                    let mut options = brush_options;
+                    // Arrow keys are intentional pixel steps, not noisy freehand input.
+                    if s.keyboard { options.smoothing = false; }
+                    let brush = s.brush.get_or_insert_with(|| crate::brush::BrushStroke::new(options, s.color, s.other, s.tool == Tool::Eraser));
+                    if let Some(r) = brush.render(&mut doc.layers[s.layer].pixmap, &s.base.pixmap, doc.selection.as_ref(), &s.points, options, finish) {
+                        self.stroke_dirty = union_rect(self.stroke_dirty, r);
+                        doc.composite_dirty = true;
+                    }
+                } else if !incremental && s.tool == Tool::SmartClone && s.layer < doc.layers.len() {
                     let clip = doc.selection.as_ref();
                     let layer = &mut doc.layers[s.layer];
                     let (iw, ih) = (layer.pixmap.width(), layer.pixmap.height());
@@ -432,15 +450,10 @@ impl App {
                         restore_rect(&mut layer.pixmap, &s.base.pixmap, r);
                         self.stroke_dirty = union_rect(self.stroke_dirty, r);
                     }
-                    if s.tool == Tool::SmartClone {
-                        // preview of the area that will be healed
-                        paint::draw_brush_stroke(&mut layer.pixmap, clip, &s.points, bw, aa, false, BrushKind::Paint(Col::rgba(255, 60, 60, 110)));
-                    } else {
-                        let kind = if s.tool == Tool::Eraser { BrushKind::Erase } else { BrushKind::Paint(s.color) };
-                        paint::draw_brush_stroke(&mut layer.pixmap, clip, &s.points, bw, aa, ow && s.tool == Tool::Paintbrush, kind);
-                    }
+                    // preview of the area that will be healed
+                    paint::draw_brush_stroke(&mut layer.pixmap, clip, &s.points, bw, aa, false, BrushKind::Paint(Col::rgba(255, 60, 60, 110)));
                 }
-                doc.composite_dirty = true;
+                if !matches!(s.tool, Tool::Paintbrush | Tool::Eraser) { doc.composite_dirty = true; }
             }            Pending::Shape(s) => {
                 let clip = doc.selection.clone();
                 let layer = &mut doc.layers[s.layer];
@@ -839,7 +852,7 @@ impl App {
                 let doc = &mut self.docs[self.cur];
                 let li = doc.active;
                 let base = doc.layers[li].clone();
-                let clip = doc.selection.clone();
+                let clip = if matches!(tool, Tool::Paintbrush | Tool::Eraser) { None } else { doc.selection.clone() };
                 if tool == Tool::CloneStamp {
                     let aa = self.ts.antialias;
                     paint::draw_brush_stroke(&mut doc.layers[li].pixmap, clip.as_ref(), &[p], bw, aa, false, BrushKind::Clone { source: &base.pixmap, offset });
@@ -858,7 +871,7 @@ impl App {
                     let btn = if right { PointerButton::Secondary } else { PointerButton::Primary };
                     self.pen = Some((doc.uid, p, btn));
                 }
-                if let Some(m) = &clip {
+                if let Some(m) = doc.selection.as_ref() {
                     // strokes are clipped to the selection; say so when starting outside it
                     let (x, y) = (p.x.floor() as i64, p.y.floor() as i64);
                     let (mw, mh) = (m.width() as i64, m.height() as i64);
@@ -867,7 +880,7 @@ impl App {
                         self.status_msg = "Painting only affects the selected area. Press Ctrl+D to deselect.".into();
                     }
                 }
-                self.pending = Pending::Stroke(StrokeEdit { tool, base, layer: li, points: vec![p], color, other, offset });
+                self.pending = Pending::Stroke(StrokeEdit { tool, base, layer: li, points: vec![p], color, other, offset, brush: None, keyboard: false });
             }
             Tool::ColorPicker => {
                 self.pick_color(p, right, m.ctrl);
@@ -988,7 +1001,7 @@ impl App {
                 if (last - p).length() < 0.3 {
                     return;
                 }
-                let clip = doc.selection.clone();
+                let clip = if matches!(s.tool, Tool::Paintbrush | Tool::Eraser) { None } else { doc.selection.clone() };
                 match s.tool {
                     Tool::CloneStamp | Tool::SmartClone if s.tool == Tool::CloneStamp || smart_blend => {
                         let layer = &mut doc.layers[s.layer];
@@ -1146,6 +1159,8 @@ impl App {
 
     pub(crate) fn tool_release(&mut self, p: Pos2, _m: Modifiers) {
         let p = self.snap_pt(p);
+        // A release can arrive without a final PointerMoved event.
+        if matches!(self.pending, Pending::Stroke(_)) { self.tool_drag(p, _m); }
         self.pending_dirty = true;
         let zoom = self.docs[self.cur].view.zoom;
         match &mut self.pending {
@@ -1267,6 +1282,7 @@ impl App {
         if !open {
             self.tool_press(btn, pos, Modifiers::NONE);
         }
+        if let Pending::Stroke(s) = &mut self.pending { s.keyboard = true; }
         self.tool_drag(np, Modifiers::NONE);
         self.pen = Some((uid, np, btn));
         true
@@ -1334,7 +1350,7 @@ impl App {
         }
         let opts = egui::TextureOptions { magnification: egui::TextureFilter::Nearest, ..egui::TextureOptions::LINEAR };
         // brush strokes only touch a small region: update just that part of the texture
-        if let (Some(r), true, true, true) = (self.stroke_dirty.take(), self.drag.is_some(), matches!(self.pending, Pending::Stroke(_)), doc.texture.is_some()) {
+        if let (Some(r), true, true) = (self.stroke_dirty.take(), matches!(self.pending, Pending::Stroke(_)), doc.texture.is_some()) {
             let r = [r[0].clamp(0, doc.width as i32), r[1].clamp(0, doc.height as i32), r[2].clamp(0, doc.width as i32), r[3].clamp(0, doc.height as i32)];
             if r[2] > r[0] && r[3] > r[1] {
                 let comp = doc.composite_rect(r);

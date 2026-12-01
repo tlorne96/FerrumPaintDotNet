@@ -1,6 +1,6 @@
 [package]
 name = "ferrum-paint"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2021"
 description = "Ferrum Paint - a clean-room raster image editor built with egui and tiny-skia"
 license = "MIT"
@@ -20,7 +20,7 @@ recommends = "xdg-desktop-portal-gtk"
 extended-description = """\
 Ferrum Paint is a layered raster image editor with a familiar Windows-paint-program workflow: \
 selection and painting tools, a Shapes tool with corner and centre modes, layers with blend modes, \
-adjustments, 47 effects, and a native .ferrum format that keeps layers."""
+adjustments, 69 effects, advanced brush controls, and a native .ferrum format that keeps layers."""
 assets = [
     ["target/release/ferrum-paint", "usr/bin/", "755"],
     ["packaging/ferrum-paint.desktop", "usr/share/applications/ferrum-paint.desktop", "644"],

@@ -310,6 +310,85 @@ pub enum FontChoice {
     Mono,
 }
 
+/// Original two-colour fills, tiled in document space rather than per brush stamp.
+/// IDs are stable: append new fills instead of reordering existing variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BrushFill {
+    SolidColor = 0,
+    Horizontal = 1,
+    Vertical = 2,
+    ForwardDiagonal = 3,
+    BackwardDiagonal = 4,
+    Cross = 5,
+    DiagonalCross = 6,
+    Dots = 7,
+    Checkerboard = 8,
+    SmallGrid = 9,
+}
+
+impl BrushFill {
+    pub const ALL: [Self; 10] = [
+        Self::SolidColor,
+        Self::Horizontal,
+        Self::Vertical,
+        Self::ForwardDiagonal,
+        Self::BackwardDiagonal,
+        Self::Cross,
+        Self::DiagonalCross,
+        Self::Dots,
+        Self::Checkerboard,
+        Self::SmallGrid,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SolidColor => "Solid Color",
+            Self::Horizontal => "Horizontal",
+            Self::Vertical => "Vertical",
+            Self::ForwardDiagonal => "Forward Diagonal",
+            Self::BackwardDiagonal => "Backward Diagonal",
+            Self::Cross => "Cross",
+            Self::DiagonalCross => "Diagonal Cross",
+            Self::Dots => "Dots",
+            Self::Checkerboard => "Checkerboard",
+            Self::SmallGrid => "Small Grid",
+        }
+    }
+
+    pub fn id(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_id(id: u8) -> Self {
+        Self::ALL.get(id as usize).copied().unwrap_or(Self::SolidColor)
+    }
+
+    /// True chooses the secondary colour for a pattern mark; false chooses the
+    /// primary background. The 8 x 8 tile stays anchored to document pixels,
+    /// including negative coordinates. Reduce first to avoid i32 overflow.
+    pub fn secondary_at(self, x: i32, y: i32) -> bool {
+        let x = x.rem_euclid(8);
+        let y = y.rem_euclid(8);
+        let horizontal = y < 2;
+        let vertical = x < 2;
+        let forward = (x + y).rem_euclid(8) < 2;
+        let backward = (x - y).rem_euclid(8) < 2;
+        match self {
+            Self::SolidColor => false,
+            Self::Horizontal => horizontal,
+            Self::Vertical => vertical,
+            Self::ForwardDiagonal => forward,
+            Self::BackwardDiagonal => backward,
+            Self::Cross => horizontal || vertical,
+            Self::DiagonalCross => forward || backward,
+            Self::Dots => (2..4).contains(&x) && (2..4).contains(&y),
+            Self::Checkerboard => (x / 4 + y / 4) % 2 == 0,
+            Self::SmallGrid => x % 4 == 0 || y % 4 == 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextAlign {
     Left,
@@ -320,6 +399,14 @@ pub enum TextAlign {
 #[derive(Debug)]
 pub struct ToolSettings {
     pub brush_width: f32,
+    /// Brush hardness in percent, 0..=100; ignored when antialiasing is off.
+    pub brush_hardness: f32,
+    /// Distance between stamps as a percent of brush width, 1..=1000.
+    pub brush_spacing: f32,
+    pub brush_smoothing: bool,
+    pub brush_blend: crate::document::LayerBlend,
+    pub brush_fill: BrushFill,
+    pub selection_antialias: bool,
     pub antialias: bool,
     pub overwrite: bool,
     pub sel_mode: SelMode,
@@ -351,6 +438,12 @@ impl Default for ToolSettings {
     fn default() -> Self {
         ToolSettings {
             brush_width: 2.0,
+            brush_hardness: 75.0,
+            brush_spacing: 15.0,
+            brush_smoothing: true,
+            brush_blend: crate::document::LayerBlend::Normal,
+            brush_fill: BrushFill::SolidColor,
+            selection_antialias: true,
             antialias: true,
             overwrite: false,
             sel_mode: SelMode::Replace,

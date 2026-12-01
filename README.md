@@ -21,6 +21,11 @@ The one exception is a set of effects and tools ported from Zach Walker's (pyroc
   - Navigation: Zoom and Pan.
   - Painting: Paint Bucket, Gradient, Paintbrush, Eraser, Pencil, Color Picker, Clone Stamp, **Smart Clone** and Recolor.
   - Drawing: Text, Line / Curve and Shapes.
+- **Paintbrush controls**: fractional sizes from 1–2000 px; hardness 0–100%; spacing 1–1000% of brush width; antialiasing; input smoothing; all 21 tool blend modes plus Overwrite; and independent sharp/antialiased selection clipping. The tool blend affects painting into the active layer without changing that layer's blend mode.
+  - The toolbar follows Tool → Brush size → Hardness → Spacing → Fill → AA → Smoothing → Blend → Clipping. Size, hardness and spacing have +/- buttons and direct numeric entry; the small arrows open presets or sliders. Narrow windows have a visible horizontal scrollbar.
+  - Fill offers Solid Color and nine original two-colour patterns, anchored to document pixels. Right-click reverses the primary/secondary colour roles.
+  - Eraser shares hardness, spacing, smoothing and clipping. Hardness is ignored when AA is off. Arrow-key brush/eraser movement remains exact and unsmoothed, and undo/redo groups keyboard segments as one stroke.
+  - Brush preferences are remembered on normal exit, including Update and Restart. Stroke coverage uses sparse tiles and fixed-distance stamps; opacity does not build up merely because more mouse events or preview frames arrive.
 - **Shapes tool** with two drawing modes, chosen in the options bar under **Draw from: Corner / Centre**:
   - *Corner*: the drag runs from one corner to the opposite corner.
   - *Centre*: the drag starts at the centre and grows the shape outwards symmetrically.
@@ -144,11 +149,14 @@ The tests run without a window and check the tool behaviour. They cover:
 - Tool shortcuts and exact modifier matching.
 - Text entry, invert within a selection, and undo.
 - The `.ferrum` round-trip and PNG/JPEG export.
-- Paintbrush strokes, and crop to selection.
+- Brush hardness, spacing, smoothing, all tool blends, unchanged pixels outside a stroke, patterns/right-click colours, selection clipping, preference round trips, release endpoints, keyboard painting/erasing, and undo/redo.
+- Toolbar control order, clickable AA/blend controls and horizontal scrolling under headless egui; crop to selection.
 - Every adjustment and effect: it runs with default settings, keeps the image size, changes the image, and leaves pixels outside the selection untouched.
 - Saving a layered image to a flat format warns first and never merges the open document's layers.
 
 To time every effect on a 2000 × 1500 image: `cargo test --release -- --ignored effect_timing --nocapture`. On the development machine each effect takes 0.2–2 s.
+
+To time incremental brush updates on a 7000 × 1000 image: `cargo test --release long_stroke_timing -- --ignored --nocapture`. This isolates the brush engine; it does not include GPU upload, document opening or undo snapshot time.
 
 ### Building the installers
 
@@ -179,7 +187,8 @@ ferrum-paint --write-icon icon.png 256
 | `src/smart_clone.rs` | Smart Clone: blend clone and content-aware heal (clean-room) |
 | `src/interactive.rs` | Liquify, Grid Warp and Smudge (MIT ports) and their canvas window |
 | `src/theme.rs` | Light and dark themes, UI fonts, tool-window headers, saved preferences |
-| `src/paint.rs` | Shape, line, brush, text and gradient rasterisation (tiny-skia) |
+| `src/brush.rs` | Sparse tiled Paintbrush/Eraser engine: hardness, spacing, smoothing, tool blends and patterns |
+| `src/paint.rs` | Shape, line, clone-brush, text and gradient rasterisation (tiny-skia) |
 | `src/dialogs.rs` | Modal dialogs and the shortcut table |
 | `src/fileio.rs` | `.ferrum` format and image import/export |
 | `src/pdn.rs` | Paint.NET `.pdn` import and export (NRBF reader/writer, layer pixel blocks) |

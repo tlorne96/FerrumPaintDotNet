@@ -4,6 +4,7 @@
 mod app;
 mod pdn;
 mod canvas;
+mod brush;
 mod colors;
 mod color_match;
 mod curves_plus;

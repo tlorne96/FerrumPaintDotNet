@@ -141,6 +141,9 @@ impl App {
         app.snap = crate::theme::load_pref("snap").map(|v| v == "on").unwrap_or(false);
         app.grid_size = crate::theme::load_pref("grid").and_then(|v| v.parse().ok()).unwrap_or(16u32).clamp(2, 1024);
         app.jpeg_quality = crate::theme::load_pref("jpeg_quality").and_then(|v| v.parse().ok()).unwrap_or(95u8).clamp(1, 100);
+        if let Some(text) = crate::theme::load_pref("brush") {
+            crate::brush::restore_settings(&mut app.ts, &text);
+        }
         // Developer aid for UI screenshots: FERRUM_OPEN_EFFECT="Bulge" opens that effect's dialog.
         if let Ok(name) = std::env::var("FERRUM_OPEN_EFFECT") {
             if let Some(&k) = crate::fx::Fx::ALL.iter().find(|k| k.name().eq_ignore_ascii_case(&name)) {
@@ -1232,6 +1235,10 @@ impl eframe::App for App {
         self.show_dialog(ctx);
         self.handle_close_request(ctx);
         self.update_title(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::theme::save_pref("brush", &crate::brush::encode_settings(&self.ts));
     }
 }
 

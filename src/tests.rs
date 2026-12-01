@@ -1014,3 +1014,178 @@ fn cursor_placed_paste_remains_movable_and_rotatable() {
     assert_eq!(px(&a, 140, 85)[1], 0, "rotated paste is at the cursor, not the origin");
     assert_eq!(px(&a, 1, 1), [255, 255, 255, 255], "origin is untouched");
 }
+
+#[test]
+fn brush_and_eraser_arrows_are_exact_even_with_smoothing_on() {
+    for tool in [Tool::Paintbrush, Tool::Eraser] {
+        let mut a = app(40, 40);
+        a.tool = tool;
+        a.ts.brush_width = 1.0;
+        a.ts.antialias = false;
+        a.ts.brush_smoothing = true;
+        a.tool_press(PointerButton::Primary, pos2(10.5, 10.5), Modifiers::NONE);
+        a.tool_release(pos2(10.5, 10.5), Modifiers::NONE);
+        let hist = a.docs[0].undo.len();
+        for _ in 0..5 { assert!(a.pen_arrow(egui::vec2(1.0, 0.0))); }
+        for _ in 0..3 { assert!(a.pen_arrow(egui::vec2(0.0, 1.0))); }
+        a.commit_pending();
+        assert_eq!(a.docs[0].undo.len(), hist + 1);
+        let expected = if tool == Tool::Eraser { [0, 0, 0, 0] } else { [0, 0, 0, 255] };
+        for x in 10..=15 { assert_eq!(px(&a, x, 10), expected, "{tool:?} x={x}"); }
+        for y in 10..=13 { assert_eq!(px(&a, 15, y), expected, "{tool:?} y={y}"); }
+        assert_eq!(px(&a, 16, 10), [255; 4], "arrows must not overshoot");
+        a.docs[0].undo();
+        assert_eq!(px(&a, 15, 13), [255; 4]);
+        a.docs[0].redo();
+        assert_eq!(px(&a, 15, 13), expected);
+    }
+}
+
+#[test]
+fn brush_release_position_is_used_without_a_final_move_event() {
+    for tool in [Tool::Paintbrush, Tool::Eraser] {
+        let mut a = app(100, 40);
+        a.tool = tool;
+        a.ts.brush_width = 4.0;
+        a.ts.brush_hardness = 100.0;
+        a.tool_press(PointerButton::Primary, pos2(10.5, 20.5), Modifiers::NONE);
+        a.tool_drag(pos2(30.5, 20.5), Modifiers::NONE);
+        a.render_pending();
+        a.tool_release(pos2(90.5, 20.5), Modifiers::NONE);
+        assert_eq!(px(&a, 90, 20), if tool == Tool::Eraser { [0; 4] } else { [0, 0, 0, 255] });
+        assert_eq!(a.docs[0].undo.last().unwrap().name, tool.name());
+    }
+}
+
+#[test]
+fn brush_patterns_reverse_colours_on_right_click_and_undo_cleanly() {
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        let mut a = app(60, 60);
+        a.ts.brush_width = 30.0;
+        a.ts.antialias = false;
+        a.ts.brush_fill = crate::tools::BrushFill::Checkerboard;
+        a.primary = Col::rgba(255, 0, 0, 255);
+        a.secondary = Col::rgba(0, 0, 255, 255);
+        a.tool_press(button, pos2(30.5, 30.5), Modifiers::NONE);
+        a.tool_release(pos2(30.5, 30.5), Modifiers::NONE);
+        let red = [255, 0, 0, 255]; let blue = [0, 0, 255, 255];
+        let (primary, secondary) = if button == PointerButton::Primary { (red, blue) } else { (blue, red) };
+        assert_eq!(px(&a, 24, 24), secondary);
+        assert_eq!(px(&a, 28, 24), primary);
+        a.docs[0].undo();
+        assert_eq!(px(&a, 24, 24), [255; 4]);
+        a.docs[0].redo();
+        assert_eq!(px(&a, 24, 24), secondary);
+    }
+}
+
+#[test]
+fn brush_blend_is_independent_of_layer_blend_and_respects_selection() {
+    let mut a = app(80, 60);
+    a.docs[0].layers[0].pixmap.fill(Col::rgba(120, 160, 200, 255).skia());
+    a.docs[0].layers[0].blend = crate::document::LayerBlend::Screen;
+    a.ts.brush_blend = crate::document::LayerBlend::Multiply;
+    a.ts.brush_width = 20.0;
+    a.ts.antialias = false;
+    a.primary = Col::rgba(100, 200, 150, 255);
+    let before = a.docs[0].layers[0].pixmap.data().to_vec();
+    let mut mask = raster::full_mask(80, 60);
+    for y in 0..60 { for x in 40..80 { mask.data_mut()[y * 80 + x] = 0; } }
+    a.docs[0].set_selection(Some(mask));
+    drag(&mut a, pos2(10.5, 30.5), pos2(70.5, 30.5), Modifiers::NONE);
+    assert_eq!(a.docs[0].layers[0].blend, crate::document::LayerBlend::Screen);
+    assert_eq!(px(&a, 60, 30), [120, 160, 200, 255]);
+    let expected = [47, 125, 118, 255];
+    for (v, e) in px(&a, 20, 30).into_iter().zip(expected) { assert!((v as i16 - e as i16).abs() <= 1); }
+    a.docs[0].undo();
+    assert_eq!(a.docs[0].layers[0].pixmap.data(), before.as_slice());
+}
+
+mod brush_toolbar_ui {
+    use super::*;
+    fn frame(a: &mut App, ctx: &egui::Context, width: f32, time: f64, events: Vec<egui::Event>) -> egui::FullOutput {
+        ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 700.0))),
+            time: Some(time), events, ..Default::default()
+        }, |ctx| a.top_panels(ctx))
+    }
+    fn text_rect(output: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.job.text == text => Some(egui::Rect::from_min_size(t.pos, t.galley.size())),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        output.shapes.iter().find_map(|s| find(&s.shape, text).filter(|r| s.clip_rect.contains_rect(*r)))
+    }
+    fn click(p: Pos2) -> Vec<egui::Event> {
+        vec![egui::Event::PointerMoved(p),
+            egui::Event::PointerButton { pos:p, button:PointerButton::Primary, pressed:true, modifiers:Modifiers::NONE },
+            egui::Event::PointerButton { pos:p, button:PointerButton::Primary, pressed:false, modifiers:Modifiers::NONE }]
+    }
+    #[test]
+    fn toolbar_controls_render_in_order_and_work_without_a_native_window() {
+        let mut a=app(80,60); let ctx=egui::Context::default();
+        ctx.set_fonts(crate::app::ui_fonts());
+        let width=1280.0;
+        frame(&mut a,&ctx,width,0.0,vec![]);
+        let out=frame(&mut a,&ctx,width,0.1,vec![]);
+        let names=["Tool:","Brush size:","Hardness:","Spacing:","Fill:","AA: On","Smoothing","Blend:","Clipping: AA"];
+        let mut previous=0.0;
+        for name in names {
+            let rect=text_rect(&out,name).unwrap_or_else(||panic!("missing toolbar text {name}"));
+            assert!(rect.min.x>=previous,"toolbar order {name}"); previous=rect.max.x;
+        }
+        let aa=text_rect(&out,"AA: On").unwrap().center();
+        frame(&mut a,&ctx,width,0.2,click(aa)); assert!(!a.ts.antialias);
+        let out=frame(&mut a,&ctx,width,0.3,vec![]);
+        let blend=text_rect(&out,"Normal").unwrap().center();
+        frame(&mut a,&ctx,width,0.4,click(blend));
+        let out=frame(&mut a,&ctx,width,0.5,vec![]);
+        let multiply=text_rect(&out,"Multiply").unwrap().center();
+        frame(&mut a,&ctx,width,0.6,click(multiply));
+        assert_eq!(a.ts.brush_blend,crate::document::LayerBlend::Multiply);
+    }
+    #[test]
+    fn narrow_toolbar_can_scroll_to_the_clipping_control() {
+        let mut a=app(80,60);let ctx=egui::Context::default();ctx.set_fonts(crate::app::ui_fonts());
+        frame(&mut a,&ctx,820.0,0.0,vec![]);
+        let out=frame(&mut a,&ctx,820.0,0.1,vec![]);
+        let start=text_rect(&out,"Hardness:").unwrap().center();
+        frame(&mut a,&ctx,820.0,0.2,vec![egui::Event::PointerMoved(start),egui::Event::MouseWheel {
+            unit:egui::MouseWheelUnit::Point,delta:egui::vec2(-4000.0,0.0),modifiers:Modifiers::NONE
+        }]);
+        for i in 3..12 {frame(&mut a,&ctx,820.0,i as f64*0.1,vec![]);}
+        let out=frame(&mut a,&ctx,820.0,1.2,vec![]);
+        let clipping=text_rect(&out,"Clipping: AA").expect("last brush control must be reachable by horizontal scrolling").center();
+        frame(&mut a,&ctx,820.0,1.3,click(clipping));assert!(!a.ts.selection_antialias);
+    }
+
+    #[test]
+    fn fractional_brush_size_can_be_typed_directly() {
+        let mut a=app(80,60);let ctx=egui::Context::default();ctx.set_fonts(crate::app::ui_fonts());
+        frame(&mut a,&ctx,1280.0,0.0,vec![]);
+        let out=frame(&mut a,&ctx,1280.0,0.1,vec![]);
+        let value=text_rect(&out,"2.0 px").expect("brush size entry").center();
+        frame(&mut a,&ctx,1280.0,0.2,click(value));
+        frame(&mut a,&ctx,1280.0,0.3,click(value));
+        frame(&mut a,&ctx,1280.0,0.4,vec![
+            egui::Event::Key {key:Key::A,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers {ctrl:true,command:true,..Modifiers::NONE}},
+            egui::Event::Text("6.5".into()),
+            egui::Event::Key {key:Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE},
+        ]);
+        assert_eq!(a.ts.brush_width,6.5);
+    }
+
+    #[test]
+    fn eraser_has_tip_controls_but_no_unsupported_fill_or_blend_menu() {
+        let mut a=app(80,60);a.tool=Tool::Eraser;let ctx=egui::Context::default();ctx.set_fonts(crate::app::ui_fonts());
+        frame(&mut a,&ctx,1280.0,0.0,vec![]);
+        let out=frame(&mut a,&ctx,1280.0,0.1,vec![]);
+        for label in ["Hardness:","Spacing:","AA: On","Smoothing","Clipping: AA"] {assert!(text_rect(&out,label).is_some());}
+        assert!(text_rect(&out,"Fill:").is_none());assert!(text_rect(&out,"Blend:").is_none());
+        let smooth=text_rect(&out,"Smoothing").unwrap().center();
+        frame(&mut a,&ctx,1280.0,0.2,click(smooth));assert!(!a.ts.brush_smoothing);
+    }
+}

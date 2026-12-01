@@ -184,7 +184,6 @@ pub fn polyline_path(points: &[Pos2]) -> Option<Path> {
 
 pub enum BrushKind<'a> {
     Paint(Col),
-    Erase,
     Clone { source: &'a Pixmap, offset: egui::Vec2 },
 }
 
@@ -198,10 +197,6 @@ pub fn draw_brush_stroke(pm: &mut Pixmap, clip: Option<&Mask>, points: &[Pos2], 
         BrushKind::Paint(c) => {
             paint.set_color(c.skia());
             paint.blend_mode = if overwrite { BlendMode::Source } else { BlendMode::SourceOver };
-        }
-        BrushKind::Erase => {
-            paint.set_color(tiny_skia::Color::BLACK);
-            paint.blend_mode = BlendMode::DestinationOut;
         }
         BrushKind::Clone { source, offset } => {
             paint.shader = Pattern::new(

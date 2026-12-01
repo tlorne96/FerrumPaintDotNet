@@ -22,6 +22,30 @@ fn item(ui: &mut Ui, label: &str, sc: &str, enabled: bool) -> bool {
     }
 }
 
+fn brush_percent_widget(ui: &mut Ui, label: &str, value: &mut f32, min: f32, max: f32, hint: &str) {
+    ui.label(label).on_hover_text(hint);
+    if ui.add_enabled(*value > min, egui::Button::new("−"))
+        .on_hover_text(format!("Decrease {label} by 1 percentage point"))
+            .clicked()
+    {
+        *value = (*value - 1.0).max(min);
+    }
+    ui.add_sized(
+        [46.0, ui.spacing().interact_size.y],
+        egui::DragValue::new(value).range(min..=max).suffix("%").speed(1.0).max_decimals(0),
+    ).on_hover_text(hint);
+    if ui.add_enabled(*value < max, egui::Button::new("+"))
+        .on_hover_text(format!("Increase {label} by 1 percentage point"))
+        .clicked()
+    {
+        *value = (*value + 1.0).min(max);
+    }
+    egui::ComboBox::from_id_salt(("brush_percent_slider", label)).width(18.0).selected_text("").show_ui(ui, |ui| {
+        ui.spacing_mut().slider_width = 180.0;
+        ui.add(egui::Slider::new(value, min..=max).suffix("%")).on_hover_text(hint);
+    }).response.on_hover_text(format!("Adjust {label} with a slider"));
+}
+
 impl App {
     pub fn top_panels(&mut self, ctx: &egui::Context) {
         let mut cmds: Vec<Cmd> = vec![];
@@ -38,8 +62,18 @@ impl App {
         egui::TopBottomPanel::top("toolbar").frame(bar(p.bar, (8, 3))).show(ctx, |ui| {
             ui.horizontal(|ui| self.main_toolbar(ui, &mut cmds));
         });
-        egui::TopBottomPanel::top("tooloptions").frame(bar(p.panel, (8, 4))).show(ctx, |ui| {
-            ui.horizontal(|ui| self.tool_options(ui, &mut cmds));
+        let scroll_style = egui::style::ScrollStyle::solid();
+        let options_height = ctx.style().spacing.interact_size.y.max(24.0) + scroll_style.allocated_width() + 8.0;
+        egui::TopBottomPanel::top("tooloptions").min_height(options_height).frame(bar(p.panel, (8, 4))).show(ctx, |ui| {
+            // Reserve the scrollbar's height: the cached panel height otherwise clips controls
+            // when switching from a wide window (no bar) to a narrow one (bar shown).
+            ui.spacing_mut().scroll = scroll_style;
+            egui::ScrollArea::horizontal()
+                .id_salt("tool_options_scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| self.tool_options(ui, &mut cmds));
+                });
         });
         for c in cmds {
             self.run(ctx, c);
@@ -336,13 +370,34 @@ impl App {
 
     fn width_widget(&mut self, ui: &mut Ui, label: &str) {
         ui.label(label);
-        let r = ui.add(egui::DragValue::new(&mut self.ts.brush_width).range(1.0..=2000.0).speed(0.25).max_decimals(0));
-        r.on_hover_text("[ and ] change the width (Ctrl = ×5)");
+        let min = 1.0;
+        if ui.add_enabled(self.ts.brush_width > min, egui::Button::new("−"))
+            .on_hover_text("Decrease brush size / width by 1 px")
+            .clicked()
+        {
+            self.ts.brush_width = (self.ts.brush_width - 1.0).max(min);
+        }
+        ui.add_sized(
+            [58.0, ui.spacing().interact_size.y],
+            egui::DragValue::new(&mut self.ts.brush_width).range(min..=2000.0).speed(0.25).max_decimals(2).suffix(" px"),
+        ).on_hover_text("Brush size / width in document pixels; fractional widths are accepted. [ and ] change width (Ctrl = ×5)");
+        if ui.add_enabled(self.ts.brush_width < 2000.0, egui::Button::new("+"))
+            .on_hover_text("Increase brush size / width by 1 px")
+            .clicked()
+        {
+            self.ts.brush_width = (self.ts.brush_width + 1.0).min(2000.0);
+        }
         egui::ComboBox::from_id_salt("bw_presets").width(18.0).selected_text("").show_ui(ui, |ui| {
-            for &p in crate::app::brush_presets() {
-                ui.selectable_value(&mut self.ts.brush_width, p, format!("{p}"));
+            if matches!(self.tool, Tool::Paintbrush | Tool::Eraser) {
+                for p in [1.5, 2.5, 6.5] {
+                    ui.selectable_value(&mut self.ts.brush_width, p, format!("{p} px"));
+                }
+                ui.separator();
             }
-        });
+            for &p in crate::app::brush_presets() {
+                ui.selectable_value(&mut self.ts.brush_width, p, format!("{p} px"));
+            }
+        }).response.on_hover_text("Brush size / width presets (pixels)");
     }
 
     fn aa_widget(&mut self, ui: &mut Ui) {
@@ -356,6 +411,67 @@ impl App {
         let t = if self.ts.overwrite { "Blending: Overwrite" } else { "Blending: Normal" };
         ui.toggle_value(&mut self.ts.overwrite, t)
             .on_hover_text("Normal blends with the layer; Overwrite replaces pixels including alpha");
+    }
+
+    /// Only Paintbrush uses the full layer-blend engine; keep blend_widget for
+    /// other tools so they do not advertise unsupported blend modes.
+    fn brush_blend_widget(&mut self, ui: &mut Ui) {
+        ui.label("Blend:");
+        let current = if self.ts.overwrite { "Overwrite" } else { self.ts.brush_blend.name() };
+        egui::ComboBox::from_id_salt("brush_blend").width(105.0).selected_text(current).show_ui(ui, |ui| {
+            for mode in crate::document::LayerBlend::ALL {
+                if ui.selectable_label(!self.ts.overwrite && self.ts.brush_blend == mode, mode.name())
+                    .on_hover_text(format!("Brush blend mode: {}", mode.name()))
+                    .clicked()
+                {
+                    self.ts.brush_blend = mode;
+                    self.ts.overwrite = false;
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            if ui.selectable_label(self.ts.overwrite, "Overwrite")
+                .on_hover_text("Overwrite replaces layer pixels, including alpha, instead of blending")
+                .clicked()
+            {
+                self.ts.overwrite = true;
+                ui.close_menu();
+            }
+        }).response.on_hover_text("Brush blending: all 21 layer blend modes, or Overwrite to replace pixels including alpha");
+    }
+
+    fn brush_options(&mut self, ui: &mut Ui) {
+        self.width_widget(ui, "Brush size:");
+        let hardness_hint = "Hardness: 0% is soft, 100% is hard. Ignored when brush antialiasing is off.";
+        ui.add_enabled_ui(self.ts.antialias, |ui| {
+            brush_percent_widget(ui, "Hardness:", &mut self.ts.brush_hardness, 0.0, 100.0, hardness_hint);
+        }).response.on_disabled_hover_text(hardness_hint);
+        brush_percent_widget(ui, "Spacing:", &mut self.ts.brush_spacing, 1.0, 1000.0,
+            "Spacing between brush stamps as a percentage of brush width (1–1000%)");
+        if self.tool == Tool::Paintbrush {
+            ui.label("Fill:");
+            egui::ComboBox::from_id_salt("brush_fill").width(118.0).selected_text(self.ts.brush_fill.name()).show_ui(ui, |ui| {
+                for fill in BrushFill::ALL {
+                    let hint = if fill == BrushFill::SolidColor {
+                        "Solid Color: use only the drawing colour".to_string()
+                    } else {
+                        format!("{}: secondary-colour marks on a primary-colour background; original 8 px tile anchored to document pixels", fill.name())
+                    };
+                    ui.selectable_value(&mut self.ts.brush_fill, fill, fill.name()).on_hover_text(hint);
+                }
+            }).response.on_hover_text("Brush fill: solid colour or an original two-colour procedural pattern, anchored to the document");
+        }
+        let aa = if self.ts.antialias { "AA: On" } else { "AA: Off" };
+        ui.toggle_value(&mut self.ts.antialias, aa)
+            .on_hover_text("Brush antialiasing: On smooths brush edges and enables hardness; Off uses sharp edges and ignores hardness");
+        ui.toggle_value(&mut self.ts.brush_smoothing, "Smoothing")
+            .on_hover_text("Brush path smoothing: On smooths pointer movement; Off follows the raw pointer path");
+        if self.tool == Tool::Paintbrush {
+            self.brush_blend_widget(ui);
+        }
+        let clipping = if self.ts.selection_antialias { "Clipping: AA" } else { "Clipping: Sharp" };
+        ui.toggle_value(&mut self.ts.selection_antialias, clipping)
+            .on_hover_text("Selection clipping: Antialiased preserves fractional selection coverage; Sharp uses a hard selection boundary. Independent of brush AA.");
     }
 
     fn selmode_widget(&mut self, ui: &mut Ui) {
@@ -416,10 +532,26 @@ impl App {
 
     fn tool_options(&mut self, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         ui.spacing_mut().combo_width = 90.0;
-        // Tool selector
-        let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-        paint_icon(ui.painter(), r, Icon::Tool(self.tool));
-        ui.label(RichText::new(self.tool.name()).strong());
+        ui.label("Tool:");
+        let mut selected_tool = self.tool;
+        egui::ComboBox::from_id_salt("toolbar_tool").width(100.0).selected_text(self.tool.name()).show_ui(ui, |ui| {
+            for tool in Tool::ALL {
+                if ui.selectable_value(&mut selected_tool, tool, tool.name())
+                    .on_hover_text(format!("{} ({}) — {}", tool.name(), tool.key(), tool.hint()))
+                    .clicked()
+                {
+                    ui.close_menu();
+                }
+            }
+        }).response.on_hover_text(format!("Choose a tool; current tool: {} ({})", self.tool.name(), self.tool.key()));
+        // Finish the dropdown and its borrows before committing pending work.
+        if selected_tool != self.tool {
+            self.set_tool(selected_tool);
+        }
+        if matches!(self.tool, Tool::Paintbrush | Tool::Eraser) {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().button_padding.x = 4.0;
+        }
         ui.separator();
         match self.tool {
             Tool::RectSelect | Tool::LassoSelect | Tool::EllipseSelect => {
@@ -451,11 +583,7 @@ impl App {
                 ui.selectable_value(&mut self.ts.grad_transparency, true, "Transparency");
             }
             Tool::Paintbrush | Tool::Eraser => {
-                self.width_widget(ui, "Brush width:");
-                self.aa_widget(ui);
-                if self.tool == Tool::Paintbrush {
-                    self.blend_widget(ui);
-                }
+                self.brush_options(ui);
             }
             Tool::Pencil => {
                 self.blend_widget(ui);
