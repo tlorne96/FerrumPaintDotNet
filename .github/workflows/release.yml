@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($file in @('target\release\ferrum-paint.exe', "dist\FerrumPaint-$env:VERSION-Setup.exe")) {
-            $actual = (Get-Item -LiteralPath $file).VersionInfo.ProductVersion
+            $actual = (Get-Item -LiteralPath $file).VersionInfo.ProductVersion.Trim()
             if ($actual -notin @($env:VERSION, "$env:VERSION.0")) { throw "Unexpected ProductVersion $actual in $file" }
           }
           git diff --exit-code -- Cargo.lock
